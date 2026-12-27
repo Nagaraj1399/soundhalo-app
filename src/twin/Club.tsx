@@ -46,6 +46,8 @@ export interface ClubTwinProps {
   lightGuide?: boolean;
   /** Between songs the same lamps leave the show and rest on every door, so guests learn the ways out. */
   showDoors?: boolean;
+  /** The mains power has failed: every lamp and screen is dead, only the battery boxes at the doors glow. */
+  blackout?: boolean;
   /** Motor angles of every lamp, for the light desk panel. */
   onRig?: (rows: { id: number; x: number; z: number; on: boolean }[]) => void;
   /** Fixed film camera [x, y, z, lookX, lookY, lookZ, fov]. Overrides orbit. */
@@ -235,6 +237,7 @@ export function Club({
   haloHost = null,
   lightGuide = false,
   showDoors = false,
+  blackout = false,
   onRig,
   shot,
   track,
@@ -245,8 +248,8 @@ export function Club({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglOk, setWebglOk] = useState(true);
 
-  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig });
-  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig };
+  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig, blackout });
+  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig, blackout };
 
   useEffect(() => {
     if (!hasWebGLSupport()) {
@@ -796,6 +799,15 @@ export function Club({
       exitVisuals.push({ id: exit.id, cell: exit.cell, point: dp, signMat, glowMesh, glowMat, waveMeshes });
     }
 
+    // Battery box at every exit: its own light, so it shines when everything else is dead
+    const boxLights = exitVisuals.map((ev) => {
+      const len = Math.hypot(ev.point.x, ev.point.z);
+      const l = new THREE.PointLight(0x39ff88, 0, 8.5, 1.25);
+      l.position.set(ev.point.x * (1 - 0.9 / len), 1.7, ev.point.z * (1 - 0.9 / len));
+      scene.add(l);
+      return l;
+    });
+
     // --- Fire & Smoke Pool (flames + glow + 1 InstancedMesh smoke cloud) ---
     const MAX_FIRE_CELLS = 16;
     const flameGeo = trackGeo(new THREE.PlaneGeometry(1.5, 1.5, 4, 6));
@@ -1285,11 +1297,32 @@ export function Club({
         }
       }
 
+      if (cur.blackout && !isParty) {
+        hemi.intensity = 0.42;
+        keyLight.intensity = 0.3;
+        barWarmLight.intensity = 0;
+        roomEmergencyLight.intensity = 0;
+        partyLightA.intensity = partyLightB.intensity = 0;
+        danceMat.emissiveIntensity = 0;
+      }
+      const lampsOn = !(cur.blackout && !isParty);
+      tableGlowMat.visible = lampsOn;
+      lampMat.color.setHex(lampsOn ? 0xffe2a8 : 0x14120f);
+      barLedMat.color.setHex(lampsOn ? 0xffc864 : 0x0c0a08);
+      djGlowMat.color.setHex(lampsOn ? 0xa78bfa : 0x08080a);
+      boxLights.forEach((l, i) => {
+        const ev = exitVisuals[i];
+        const lost = closedSet.has(ev.id) || smokeSet.has(ev.cell);
+        l.color.setHex(lost ? 0xff2a1f : 0x39ff88);
+        l.intensity = cur.blackout && !isParty && showTalking ? (lost ? 5 : reducedMotion ? 15 : 13 + 4 * Math.sin(elapsed * 4)) : 0;
+      });
+
       // Update Exit signs & optional SoundHalo talking-exit waves
       for (const ev of exitVisuals) {
         const blocked = closedSet.has(ev.id) || smokeSet.has(ev.cell);
         ev.signMat.map = blocked ? exitRedTex : exitGreenTex;
         ev.signMat.needsUpdate = true;
+        ev.signMat.color.setHex(cur.blackout && !isParty && !showTalking ? 0x16191a : 0xffffff);
 
         // Without SoundHalo: plain exit signs only, no floor beacon glow and no green sound rings
         ev.glowMesh.visible = showTalking;
@@ -1575,6 +1608,7 @@ export function Club({
         for (const { mat, lane } of ledMats) {
           if (isParty) mat.color.setHSL((0.78 + 0.12 * Math.sin(elapsed * 1.7 + (lane ? lanes.indexOf(lane) : 0))) % 1, 0.75, 0.2 + 0.1 * Math.abs(Math.sin(elapsed * 4.4)));
           else if (lane && lost(lane.exit) && !turns(lane) && !lightGuide) mat.color.setHex(0x3a0508);
+          else if (cur.blackout) mat.color.setHex(0x020303);
           else mat.color.setHex(leading && !lightGuide ? 0x02190d : 0x08090b);
         }
         if (!lightGuide) for (const l of lanes) {
