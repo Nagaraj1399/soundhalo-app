@@ -95,7 +95,7 @@ function Landing() {
     ['Before opening', 'Two AIs fight over the plan', 'One hunts for fires that trap people. The other repairs the club. Then the first attacks again.', '/?burn'],
     ['While people dance', 'The cameras count the crowd', 'The club already has cameras. The AI counts bodies, not faces. Try it on your own picture.', '/?eyes'],
     ['All night', 'What if a fire starts now?', 'With tonight’s crowd and tonight’s blocked doors, it burns the model again and warns the manager.', '/?halo-demo'],
-    ['When the power dies', 'The doors go on alone', 'Cameras go blind in a power cut. A battery box at each door does not. It speaks, and it changes its mind when smoke comes.', '/?box'],
+    ['When the power dies', 'The AI stays on, in every door', 'No mains, no internet, no cameras. Each battery box still hears people in English, Hindi and Tamil, understands them, and speaks. Shout at one.', '/?box'],
   ];
   return (
     <div className="min-h-screen bg-[#0f1210] text-slate-100">
@@ -108,7 +108,7 @@ function Landing() {
         </header>
         <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-5 pb-8 pt-28 sm:px-8 sm:pb-12">
           <h1 className="font-display max-w-4xl text-5xl font-bold leading-[1.02] sm:text-7xl">Find the trap before the fire does.</h1>
-          <p className="mt-4 max-w-2xl text-lg text-slate-200 sm:text-xl">AI that attacks a nightclub’s plan before opening, watches its exits all night through the cameras it already has, and still speaks at every door when the power dies.</p>
+          <p className="mt-4 max-w-2xl text-lg text-slate-200 sm:text-xl">AI that attacks a nightclub’s plan before opening, watches its exits all night through the cameras it already has, and stays awake in every door when the power and the network die.</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <a href="/?halo-demo" className="pointer-events-auto grid min-h-14 place-items-center rounded-xl bg-[#39ff88] px-8 text-lg font-semibold text-[#04230f] hover:bg-[#7bffb0]">Spend a night in the club</a>
             <a href="/?burn" className="pointer-events-auto grid min-h-14 place-items-center rounded-xl bg-[#ff5a2b] px-8 text-lg font-semibold text-[#250700] hover:bg-[#ff7a52]">Watch the AIs fight</a>

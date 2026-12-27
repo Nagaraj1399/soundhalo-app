@@ -5,6 +5,7 @@ import { trapClub } from '../shared/burn';
 import { BANK, burnNow, crowdFrom, fireBank } from '../shared/tonight';
 import { LazyClub } from '../twin/LazyClub';
 import { ClubSound } from '../lib/clubSound';
+import { understand } from '../shared/mind';
 import { AREAS, areaColor, countAreas, drawSeen, type Seen } from './cameraView';
 
 /**
@@ -27,7 +28,9 @@ export const TONIGHT = trapClub({ kitchenDoor: true }).plan;
 export const FILL: [string, number][] = [['9:00 PM', 30], ['9:45 PM', 55], ['10:30 PM', 85], ['11:15 PM', 115], ['12:00 AM', COUNT]];
 
 type Stage = 'ready' | 'party' | 'fire' | 'done';
-interface Mark { at: number; smoke: number[] }
+interface Mark { at: number; smoke: number[]; shut: string[] }
+/** What people shout during the fire. The small net in the box understands it, with no network. */
+const SHOUTS = { garden: 'बगीचे का दरवाज़ा बंद है!', main: 'There is smoke at the main door!' };
 
 const fresh = (mode: CrowdMode, closed: string[] = []) => createCrowdSimulation(mode, { count: COUNT, seed: 202604, compliance: FOLLOW, closedExits: closed });
 
@@ -49,6 +52,7 @@ export function HaloDemo() {
   const smokeRef = useRef<number[]>([]);
   const marks = useRef<Mark[]>([]);
   const closed = useRef<string[]>([]);
+  const [heard, setHeard] = useState<{ text: string; does: string } | null>(null);
   const sound = useRef<ClubSound | null>(null);
   const timers = useRef<number[]>([]);
   const eyes = useRef<HTMLCanvasElement>(null);
@@ -103,9 +107,11 @@ export function HaloDemo() {
     sim.current = fresh(m, closed.current);
     setMode(m);
     setHud({ out: 0, time: 0 });
-    setDark(false); setSeenSmoke(false);
+    setDark(false); setSeenSmoke(false); setHeard(null);
+    if (m === 'without') closed.current = marks.current[0].shut;
+    sim.current.closedExits = [...closed.current];
     putSmoke(m === 'without' ? marks.current[0].smoke : start);
-    if (m === 'with') marks.current = [{ at: 0, smoke: start }];
+    if (m === 'with') marks.current = [{ at: 0, smoke: start, shut: closed.current }];
     setStage('fire');
     eyesOn.current = { since: 0, on: m === 'with' };
     if (m === 'with') later(700, () => { setSeenSmoke(true); s?.setMusic(false); void s?.say('smoke'); });
@@ -124,12 +130,26 @@ export function HaloDemo() {
     const next = before.includes(cell) ? before.filter((c) => c !== cell) : [...before, cell, ...also].slice(-12);
     if (!next.length) return;
     putSmoke(next);
-    marks.current.push({ at: sim.current.time, smoke: next });
+    marks.current.push({ at: sim.current.time, smoke: next, shut: closed.current });
     const s = sound.current;
     const isDoor = DEFAULT_HALL.exits.some((e) => e.cell === cell);
     if (!isDoor || !next.includes(cell)) return;
     if (!anyClear(next)) void s?.say('none');
     else void s?.say('away', cell === GARDEN ? 'left' : 'right').then(() => s?.say('here', clearSide(smokeRef.current))).then(() => s?.call(clearSide(smokeRef.current) ?? 'left'));
+  };
+  /** Somebody shouts. The AI may only close a door, it never opens one. */
+  const shout = (door: 'garden' | 'main') => {
+    const text = SHOUTS[door]; const what = understand(text).heard; const s = sound.current;
+    const name = door === 'garden' ? 'garden' : 'main';
+    if (what === 'smoke') { if (!smokeRef.current.includes(exitCell(door))) toggleSmoke(exitCell(door)); }
+    else if (what === 'shut' && !closed.current.includes(door)) {
+      closed.current = [...closed.current, door];
+      sim.current.closedExits = [...closed.current];
+      marks.current.push({ at: sim.current.time, smoke: smokeRef.current, shut: closed.current });
+      if (!anyClear(smokeRef.current)) void s?.say('none');
+      else void s?.say('away', door === 'garden' ? 'left' : 'right').then(() => s?.say('here', clearSide(smokeRef.current)));
+    } else return;
+    setHeard({ text, does: `The AI in the box understands: ${what === 'shut' ? 'locked' : 'smoke'}. The ${name} door turns red.` });
   };
   const toggleRef = useRef(toggleSmoke);
   toggleRef.current = toggleSmoke;
@@ -144,6 +164,7 @@ export function HaloDemo() {
       if (mode === 'without') {
         const m = marks.current.filter((k) => k.at <= S.time + 1e-6).at(-1);
         if (m && m.smoke !== smokeRef.current) putSmoke(m.smoke);
+        if (m && m.shut !== closed.current) { closed.current = m.shut; S.closedExits = [...m.shut]; }
       } else if (marks.current.length === 1 && S.time >= 12) {
         toggleRef.current(MAIN, [cellIndex(9, 2)]); // nobody touched anything: the fire spreads, so everyone sees a box change its mind
       }
@@ -189,20 +210,16 @@ export function HaloDemo() {
   const stuck = stage === 'fire' && !anyClear(smoke);
   const btn = 'min-h-12 cursor-pointer rounded-xl px-5 text-base font-semibold sm:text-lg';
   const plain = `${btn} bg-black/60 hover:bg-black/80`;
-  const doorBtn = (cell: number, name: string) => (
-    <button type="button" aria-pressed={smoke.includes(cell)} onClick={() => toggleSmoke(cell)} className={`${btn} ${smoke.includes(cell) ? 'bg-red-700' : 'bg-[#ff5a2b] text-[#250700]'}`}>
-      {smoke.includes(cell) ? `Clear the ${name}` : `Smoke at the ${name}`}
-    </button>
-  );
   const caption = stuck
     ? 'No door is clear. Stay low. Follow the staff.'
+    : stage === 'fire' && boxes && heard ? heard.does
     : stage === 'fire' && !boxes
       ? dark ? 'The same fire with no AI and no boxes. Most people run to the door they came in by.' : 'The same fire. Nobody has noticed the smoke, and the music plays on.'
       : stage === 'fire' && !dark
         ? seenSmoke ? 'The camera AI sees smoke. The music stops.' : 'A fire starts.'
         : stage === 'fire' && smoke.includes(MAIN) && !smoke.includes(GARDEN)
           ? 'Smoke at the main door. That box turns red and tells people to go back.'
-          : stage === 'fire' ? 'The power is gone, and the cameras are blind. The boxes go on with their own batteries.' : '';
+          : stage === 'fire' ? 'No power, no network, no cameras. The AI in each box is still on.' : '';
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-[#0b0d0c] text-white">
@@ -217,6 +234,7 @@ export function HaloDemo() {
         blackout={dark}
         cameras
         blockedDoor={crates ? 'garden' : null}
+        closedExits={calm ? [] : closed.current}
         track={ids}
         onTrack={onTrack.current}
         shot={calm ? (portrait ? crates ? [-3.6, 9.5, 10.5, -7.4, 2.4, 0.6] : [0.5, 11, 14.5, 0, 0, 1.6] : stage === 'ready' ? [2.6, 4.4, 8.6, -0.2, 1, -2.4] : crates ? [-2.6, 6.6, 7.6, -6.6, 0, 0.6] : [0.6, 9.2, 12.6, 0.9, 0, 0.4]) : undefined}
@@ -277,10 +295,12 @@ export function HaloDemo() {
         {stage === 'fire' && (
           <>
             <p role="status" className="font-display max-w-4xl text-xl font-bold sm:text-3xl" style={{ textWrap: 'balance' }}>{caption}</p>
-            {boxes && dark && (
-              <div className="flex flex-wrap justify-center gap-2">
-                {!closed.current.includes('garden') && doorBtn(GARDEN, 'garden door')}
-                {doorBtn(MAIN, 'main door')}
+            {boxes && dark && (['garden', 'main'] as const).some((d) => !closed.current.includes(d) && !smoke.includes(exitCell(d))) && (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="text-base text-slate-200">Shout to a box:</span>
+                {(['garden', 'main'] as const).map((d) => !closed.current.includes(d) && !smoke.includes(exitCell(d)) && (
+                  <button key={d} type="button" onClick={() => shout(d)} className={`${btn} bg-white text-black hover:bg-slate-200`}>{SHOUTS[d]}</button>
+                ))}
               </div>
             )}
           </>
@@ -298,7 +318,8 @@ export function HaloDemo() {
             <div className="flex flex-wrap justify-center gap-2">
               {times.without === undefined && <button type="button" onClick={() => ignite('without')} className={`${btn} bg-[#39ff88] text-[#04230f]`}>Same fire without SoundHalo</button>}
               <button type="button" onClick={begin} className={plain}>Start again</button>
-              <a href="/?eyes" className={`${plain} grid place-items-center`}>Try the camera AI on a real picture</a>
+              <a href="/?eyes" className={`${plain} grid place-items-center`}>Try the camera AI</a>
+              <a href="/?box" className={`${plain} grid place-items-center`}>Shout at a door box</a>
             </div>
           </>
         )}
