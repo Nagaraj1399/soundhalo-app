@@ -48,13 +48,17 @@ export interface ClubTwinProps {
   showDoors?: boolean;
   /** The mains power has failed: every lamp and screen is dead, only the battery boxes at the doors glow. */
   blackout?: boolean;
+  /** Draws the club's own cameras in the four corners, looking in. They go dead with the power. */
+  cameras?: boolean;
+  /** Exit id with crates piled in front of it. */
+  blockedDoor?: string | null;
   /** Motor angles of every lamp, for the light desk panel. */
   onRig?: (rows: { id: number; x: number; z: number; on: boolean }[]) => void;
   /** Fixed film camera [x, y, z, lookX, lookY, lookZ, fov]. Overrides orbit. */
   shot?: number[];
   /** Screen positions (0..1) of these agents' heads, reported after each frame. */
   track?: number[];
-  onTrack?: (pts: Record<number, { x: number; y: number; out: boolean }>) => void;
+  onTrack?: (pts: Record<number, { x: number; y: number; foot: number; out: boolean }>) => void;
   /** Draw every guest even on a software renderer (used when filming). */
   fullCrowd?: boolean;
   /** Jointed people on a computer with a graphics chip. Falls back to the light crowd when frames get slow. */
@@ -238,6 +242,8 @@ export function Club({
   lightGuide = false,
   showDoors = false,
   blackout = false,
+  cameras = false,
+  blockedDoor = null,
   onRig,
   shot,
   track,
@@ -248,8 +254,8 @@ export function Club({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglOk, setWebglOk] = useState(true);
 
-  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig, blackout });
-  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig, blackout };
+  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig, blackout, cameras, blockedDoor });
+  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig, blackout, cameras, blockedDoor };
 
   useEffect(() => {
     if (!hasWebGLSupport()) {
@@ -289,7 +295,7 @@ export function Club({
       renderer.setPixelRatio(0.6);
       renderer.shadowMap.enabled = false;
     }
-    const maxInstancedCrowd = 80;
+    const maxInstancedCrowd = 140;
     const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     const scene = new THREE.Scene();
@@ -799,6 +805,44 @@ export function Club({
       exitVisuals.push({ id: exit.id, cell: exit.cell, point: dp, signMat, glowMesh, glowMat, waveMeshes });
     }
 
+    // The club's own cameras: small domes in the corners with a faint cone of view
+    const camParts: { cone: THREE.Mesh; coneMat: THREE.MeshBasicMaterial; led: THREE.MeshBasicMaterial; group: THREE.Group }[] = [];
+    if (cameras) {
+      const bodyGeo = trackGeo(new THREE.BoxGeometry(0.34, 0.26, 0.6));
+      const ledGeo = trackGeo(new THREE.SphereGeometry(0.075, 10, 8));
+      const coneGeo = trackGeo(new THREE.ConeGeometry(3.4, 9, 4, 1, true));
+      coneGeo.rotateY(Math.PI / 4); coneGeo.translate(0, -4.5, 0); coneGeo.rotateX(-Math.PI / 2);
+      for (const [cx, cz] of [[-9.6, -6.4], [9.6, -6.4], [-9.6, 6.2], [9.6, 6.2]]) {
+        const group = new THREE.Group();
+        group.position.set(cx, 3.5, cz);
+        group.lookAt(cx * 0.12, 0.4, cz * 0.12);
+        const led = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false }));
+        const dot = new THREE.Mesh(ledGeo, led); dot.position.set(0, 0.08, 0.34);
+        const coneMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+        const cone = new THREE.Mesh(coneGeo, coneMat);
+        group.add(new THREE.Mesh(bodyGeo, darkMetalMat), dot, cone);
+        scene.add(group);
+        camParts.push({ cone, coneMat, led, group });
+      }
+    }
+    // Crates that somebody left in front of a door
+    const crateMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0xffd09a, roughness: 0.8, emissive: 0x3a2410 }));
+    const crateGeo = trackGeo(new THREE.BoxGeometry(0.72, 0.72, 0.72));
+    const blockRingGeo = trackGeo(new THREE.RingGeometry(1.25, 1.5, 48));
+    const blockRingMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthTest: false, toneMapped: false }));
+    const crates = new Map(exitVisuals.map((ev) => {
+      const g = new THREE.Group(); const len = Math.hypot(ev.point.x, ev.point.z);
+      const side = hall.exits.find((e) => e.id === ev.id)!.side;
+      const along = side === 'east' || side === 'west';
+      for (const [a, h, turn] of [[-0.55, 0.36, 0.1], [0.3, 0.36, -0.2], [-0.12, 1.08, 0.35]]) {
+        const b = new THREE.Mesh(crateGeo, crateMat); b.position.set(along ? 0 : a, h, along ? a : 0); b.rotation.y = turn; b.castShadow = true; g.add(b);
+      }
+      const ring = new THREE.Mesh(blockRingGeo, blockRingMat); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
+      g.position.set(ev.point.x * (1 - 0.75 / len), 0, ev.point.z * (1 - 0.75 / len));
+      g.visible = false; scene.add(g);
+      return [ev.id, g] as const;
+    }));
+
     // Battery box at every exit: its own light, so it shines when everything else is dead
     const boxLights = exitVisuals.map((ev) => {
       const len = Math.hypot(ev.point.x, ev.point.z);
@@ -1305,6 +1349,13 @@ export function Club({
         partyLightA.intensity = partyLightB.intensity = 0;
         danceMat.emissiveIntensity = 0;
       }
+      for (const cam of camParts) {
+        const live = !cur.blackout;
+        cam.cone.visible = live;
+        cam.coneMat.opacity = reducedMotion ? 0.05 : 0.04 + 0.018 * Math.sin(elapsed * 2);
+        cam.led.color.setHex(live ? 0x38bdf8 : 0x1a1a1a);
+      }
+      for (const [id, g] of crates) g.visible = cur.blockedDoor === id;
       const lampsOn = !(cur.blackout && !isParty);
       tableGlowMat.visible = lampsOn;
       lampMat.color.setHex(lampsOn ? 0xffe2a8 : 0x14120f);
@@ -1312,14 +1363,14 @@ export function Club({
       djGlowMat.color.setHex(lampsOn ? 0xa78bfa : 0x08080a);
       boxLights.forEach((l, i) => {
         const ev = exitVisuals[i];
-        const lost = closedSet.has(ev.id) || smokeSet.has(ev.cell);
+        const lost = closedSet.has(ev.id) || smokeSet.has(ev.cell) || cur.blockedDoor === ev.id;
         l.color.setHex(lost ? 0xff2a1f : 0x39ff88);
         l.intensity = cur.blackout && !isParty && showTalking ? (lost ? 5 : reducedMotion ? 15 : 13 + 4 * Math.sin(elapsed * 4)) : 0;
       });
 
       // Update Exit signs & optional SoundHalo talking-exit waves
       for (const ev of exitVisuals) {
-        const blocked = closedSet.has(ev.id) || smokeSet.has(ev.cell);
+        const blocked = closedSet.has(ev.id) || smokeSet.has(ev.cell) || (cur.blockedDoor === ev.id);
         ev.signMat.map = blocked ? exitRedTex : exitGreenTex;
         ev.signMat.needsUpdate = true;
         ev.signMat.color.setHex(cur.blackout && !isParty && !showTalking ? 0x16191a : 0xffffff);
@@ -1706,12 +1757,14 @@ export function Club({
         camera.updateMatrixWorld();
       }
       if (cur.track && cur.onTrack) {
-        const pts: Record<number, { x: number; y: number; out: boolean }> = {};
+        const pts: Record<number, { x: number; y: number; foot: number; out: boolean }> = {};
         for (const id of cur.track) {
           const a = list[id];
           if (!a) continue;
           _pos.set(a.x, 1.75 * a.heightScale, a.z).project(camera);
-          pts[id] = { x: _pos.x * 0.5 + 0.5, y: 0.5 - _pos.y * 0.5, out: a.exitedAt !== null };
+          const top = { x: _pos.x * 0.5 + 0.5, y: 0.5 - _pos.y * 0.5 };
+          _pos.set(a.x, 0, a.z).project(camera);
+          pts[id] = { ...top, foot: 0.5 - _pos.y * 0.5, out: a.exitedAt !== null };
         }
         cur.onTrack(pts);
       }
