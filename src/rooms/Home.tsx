@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { DEFAULT_HALL } from '../shared/hall';
 import { SoundHaloLogo } from '../lib/logo';
+import { createSeededPopulation } from '../shared/crowd';
+import { drawSeen, type Seen } from './cameraView';
 import { LazyClub } from '../twin/LazyClub';
 import { Burn } from './Burn';
 import { ExitBox } from './ExitBox';
+import { Eyes } from './Eyes';
 import { ClubDemo } from './ClubDemo';
 import { ClubNight } from './ClubNight';
 import { HaloScreen, HaloScreenDemo } from './HaloScreen';
@@ -62,6 +65,7 @@ export function Home() {
   }
 
   if (q.has('burn')) return <Burn />;
+  if (q.has('eyes')) return <Eyes />;
   if (q.has('box')) return <ExitBox />;
   if (q.has('halo-demo')) return <HaloDemo />;
   if (q.has('halo-screen')) return <HaloScreenDemo />;
@@ -73,29 +77,42 @@ export function Home() {
   if (q.has('desk')) return <HotelDesk />;
   if (solo || q.has('solo')) return <SoloRoom onLeave={() => setSolo(false)} />;
 
+  return <Landing />;
+}
+
+function Landing() {
+  const crowd = useMemo(() => createSeededPopulation(110, 202604), []);
+  const ids = useMemo(() => crowd.map((a) => a.id), [crowd]);
+  const eyes = useRef<HTMLCanvasElement>(null);
+  const onTrack = useRef((pts: Seen) => { if (eyes.current) drawSeen(eyes.current, pts, crowd, 1, 0.85); });
   const facts: [string, string][] = [
-    ['The basement kitchen had no emergency exit. Some people ran down to it.', 'The AI finds that trap before opening night, and a box at the stairs says: Not this way.'],
-    ['There was no working fire alarm, and nobody announced that people should leave.', 'A box needs only smoke or an alarm sound to start. Then it speaks by itself, in English and Hindi.'],
-    ['Exit signs were not lit, and there was no emergency lighting.', 'Each box has its own battery and light. It works when the power is gone.'],
-    ['Exits were few and narrow.', 'The AI shows which door fails first and which repair helps most.'],
+    ['The basement kitchen had no emergency exit. Some people ran down to it.', 'The attacker finds that trap before opening night, and a box at the stairs says: Not this way.'],
+    ['Exits were few and narrow.', 'The defender shows which new door helps most. During the night the cameras warn when a door is blocked.'],
+    ['There was no working fire alarm, and nobody announced that people should leave.', 'The cameras see smoke and the music stops. Then every door speaks, in English and Hindi.'],
+    ['Exit signs were not lit, and there was no emergency lighting.', 'Each box has its own battery and light. It works when the power and the cameras are gone.'],
   ];
   const steps: [string, string, string, string][] = [
-    ['Before opening', 'AI tries to trap people', 'It learns from every simulated fire and picks the next one to try. Then it lists what to repair.', '/?burn'],
-    ['When the power dies', 'The boxes go on alone', 'No internet, no Wi-Fi, no mains. Clear doors call. Doors with smoke turn red and send people back.', '/?halo-demo'],
-    ['Try one yourself', 'Turn an old phone into a box', 'Fix it beside a door and unplug the charger. Guests never hold a phone.', '/?box'],
+    ['Before opening', 'Two AIs fight over the plan', 'One hunts for fires that trap people. The other repairs the club. Then the first attacks again.', '/?burn'],
+    ['While people dance', 'The cameras count the crowd', 'The club already has cameras. The AI counts bodies, not faces. Try it on your own picture.', '/?eyes'],
+    ['All night', 'What if a fire starts now?', 'With tonight’s crowd and tonight’s blocked doors, it burns the model again and warns the manager.', '/?halo-demo'],
+    ['When the power dies', 'The doors go on alone', 'Cameras go blind in a power cut. A battery box at each door does not. It speaks, and it changes its mind when smoke comes.', '/?box'],
   ];
   return (
     <div className="min-h-screen bg-[#0f1210] text-slate-100">
       <section className="relative h-[92vh] min-h-[560px] overflow-hidden">
-        <LazyClub hall={DEFAULT_HALL} smoke={[]} autoplay haloScreens lightGuide blackout className="h-full w-full !rounded-none" />
+        <LazyClub hall={DEFAULT_HALL} smoke={[]} agents={crowd} partyPhase shot={[2.2, 5.4, 10.2, 0.2, 0.2, -1.2]} track={ids} onTrack={onTrack.current} cameras haloScreens className="h-full w-full !rounded-none" />
+        <canvas ref={eyes} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />
         <header className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-4 bg-gradient-to-b from-black/80 to-transparent p-4 sm:px-8 sm:py-6">
           <a href="/" className="pointer-events-auto flex items-center gap-2.5"><SoundHaloLogo className="h-7 w-7" /><span className="font-display text-lg font-bold">SoundHalo</span></a>
           <a href="/?night" className="pointer-events-auto grid min-h-11 place-items-center text-base font-medium hover:underline">Watch the film</a>
         </header>
         <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-5 pb-8 pt-28 sm:px-8 sm:pb-12">
-          <h1 className="font-display max-w-4xl text-5xl font-bold leading-[1.02] sm:text-7xl">Burn the club before it opens.</h1>
-          <p className="mt-4 max-w-2xl text-lg text-slate-200 sm:text-xl">Our AI tries to trap people in a simulated nightclub 1,000 times, so the owner can repair it first. And if the power dies in a real fire, the doors still speak.</p>
-          <a href="/?burn" className="pointer-events-auto mt-6 inline-grid min-h-14 place-items-center rounded-xl bg-[#ff5a2b] px-8 text-lg font-semibold text-[#250700] hover:bg-[#ff7a52]">Watch the AI try</a>
+          <h1 className="font-display max-w-4xl text-5xl font-bold leading-[1.02] sm:text-7xl">Find the trap before the fire does.</h1>
+          <p className="mt-4 max-w-2xl text-lg text-slate-200 sm:text-xl">AI that attacks a nightclub’s plan before opening, watches its exits all night through the cameras it already has, and still speaks at every door when the power dies.</p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <a href="/?halo-demo" className="pointer-events-auto grid min-h-14 place-items-center rounded-xl bg-[#39ff88] px-8 text-lg font-semibold text-[#04230f] hover:bg-[#7bffb0]">Spend a night in the club</a>
+            <a href="/?burn" className="pointer-events-auto grid min-h-14 place-items-center rounded-xl bg-[#ff5a2b] px-8 text-lg font-semibold text-[#250700] hover:bg-[#ff7a52]">Watch the AIs fight</a>
+          </div>
         </div>
       </section>
 
@@ -130,7 +147,7 @@ export function Home() {
       </main>
       <footer className="mx-auto max-w-[1160px] px-5 pb-10 text-sm text-slate-400 sm:px-8">
         <div className="border-t border-white/15 pt-8">
-        A test build with an invented club, tried only in simulation and on phones. SoundHalo works beside certified alarms, exit signs, emergency lights and trained staff. It replaces none of them.
+        A test build with an invented club, tried only in simulation. SoundHalo works beside certified alarms, exit signs, emergency lights and trained staff. It replaces none of them.
         </div>
       </footer>
     </div>

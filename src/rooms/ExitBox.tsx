@@ -3,7 +3,7 @@ import { loadClassifier, PhoneListener } from '../lib/listener';
 import { ClubSound } from '../lib/clubSound';
 
 /**
- * One battery box, tried out on an old phone fixed beside a door.
+ * The program inside one battery box, so anybody can test it in a browser before the hardware exists.
  * After loading it needs no network: rules, voice and alarm model are all in the page.
  * AI is used for one thing here: hearing the smoke alarm. It never picks a door.
  */
@@ -13,8 +13,8 @@ interface Battery extends EventTarget { charging: boolean; level: number }
 const ALARM = ['Smoke detector, smoke alarm', 'Fire alarm'];
 
 /** The whole playbook of a box. Fire first, then power, then sleep. */
-export function boxMode(place: Place, s: { fire: boolean; smoke: boolean; power: boolean }): Mode {
-  if (s.fire) return s.smoke || place === 'stairs' ? 'away' : 'here';
+export function boxMode(place: Place, s: { fire: boolean; smoke: boolean; power: boolean; shut?: boolean }): Mode {
+  if (s.fire) return s.smoke || s.shut || place === 'stairs' ? 'away' : 'here';
   return s.power ? 'asleep' : place === 'stairs' ? 'asleep' : 'power';
 }
 
@@ -26,11 +26,12 @@ export function ExitBox() {
   const [level, setLevel] = useState<number | null>(null);
   const [fire, setFire] = useState(false);
   const [smoke, setSmoke] = useState(false);
+  const [shut, setShut] = useState(false);
   const [ears, setEars] = useState<'off' | 'loading' | 'on' | 'none'>('off');
   const [online, setOnline] = useState(navigator.onLine);
   const sound = useRef<ClubSound | null>(null);
   const listener = useRef<PhoneListener | null>(null);
-  const mode = on ? boxMode(place, { fire, smoke, power }) : 'asleep';
+  const mode = on ? boxMode(place, { fire, smoke, power, shut }) : 'asleep';
 
   useEffect(() => {
     const f = () => setOnline(navigator.onLine);
@@ -88,8 +89,8 @@ export function ExitBox() {
   };
 
   const look = {
-    asleep: { bg: 'bg-[#0f1210]', word: on ? 'Ready' : 'Exit box' },
-    power: { bg: 'bg-[#0b5c2c]', word: 'Way out' },
+    asleep: { bg: 'bg-[#0f1210]', word: on ? 'Ready' : 'Inside a door box' },
+    power: { bg: 'bg-[#3a3a2a]', word: 'Power is out' },
     here: { bg: 'bg-[#12a150]', word: 'Way out' },
     away: { bg: 'bg-[#b3140c]', word: 'Not this way' },
   }[mode];
@@ -105,10 +106,10 @@ export function ExitBox() {
       <div className="text-center" role="status">
         <h1 className="font-display text-6xl font-bold leading-none sm:text-9xl">{look.word}</h1>
         <p className="mx-auto mt-5 max-w-xl text-xl">
-          {!on ? 'Turn an old phone into a box beside a door. Guests never hold it.'
+          {!on ? 'A small box with a battery, a light, a speaker, a smoke sensor and a door sensor. This page runs its program.'
             : mode === 'asleep' ? (place === 'stairs' ? 'Kitchen stairs. It stays quiet until there is a fire.' : 'It wakes when it hears a smoke alarm or when the power goes.')
-              : mode === 'power' ? 'The power is out. This door is open.'
-                : mode === 'here' ? 'Fire. This door is clear, so it calls people.' : place === 'stairs' ? 'These stairs lead nowhere. It sends people back.' : 'Smoke here. It sends people back.'}
+              : mode === 'power' ? 'It gives light and waits. It does not promise a way out until it knows.'
+                : mode === 'here' ? 'Fire. No smoke here and the door opens, so it calls people.' : place === 'stairs' ? 'These stairs lead nowhere. It sends people back.' : shut ? 'The door does not open. It sends people back.' : 'Smoke here. It sends people back.'}
         </p>
       </div>
       <div className="mx-auto w-full max-w-2xl">
@@ -126,14 +127,15 @@ export function ExitBox() {
               <button type="button" aria-pressed={!power} onClick={() => setPower((p) => !p)} className={chip(!power)}>{power ? 'Pull the plug' : 'Power back'}</button>
               <button type="button" aria-pressed={fire} onClick={() => { setFire((f) => !f); setSmoke(false); }} className={chip(fire)}>{fire ? 'Stop the alarm' : 'Fire alarm'}</button>
               {fire && place === 'door' && <button type="button" aria-pressed={smoke} onClick={() => setSmoke((x) => !x)} className={chip(smoke)}>{smoke ? 'Smoke is gone' : 'Smoke at this door'}</button>}
+              {place === 'door' && <button type="button" aria-pressed={shut} onClick={() => setShut((x) => !x)} className={chip(shut)}>{shut ? 'Unlock the door' : 'Lock the door'}</button>}
             </div>
             <p className="mt-4 text-center text-base text-white/85">
-              {real ? 'Or unplug the charger for real. ' : ''}
-              {ears === 'on' ? 'Listening for a smoke alarm. The sound stays in this phone.' : ears === 'loading' ? 'Getting its ears ready.' : ears === 'none' ? 'No microphone, so use the button.' : ''}
+              {real ? 'Or unplug your charger for real. ' : ''}
+              {ears === 'on' ? 'The AI is listening for a smoke alarm. The sound stays on this device.' : ears === 'loading' ? 'Getting its ears ready.' : ears === 'none' ? 'No microphone, so use the button.' : ''}
             </p>
           </>
         )}
-        <p className="mt-4 text-center text-sm text-white/75">A trial on a phone, not a certified safety device. Smoke is a button here, a real box needs a smoke sensor.</p>
+        <p className="mt-4 text-center text-sm text-white/75">A test of the program, not a certified safety device. Smoke and the door sensor are buttons here.</p>
       </div>
     </main>
   );
