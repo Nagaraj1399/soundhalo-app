@@ -4,9 +4,9 @@
 
 ### Find the trap before the fire does.
 
-AI for nightclubs. It attacks the plan before opening, watches the exits all night through the cameras the club already has, and still speaks at every door when the power dies.
+AI for nightclubs. It attacks the plan before opening, watches the exits all night through the cameras the club already has, and stays awake in every door when the power and the network die.
 
-[**Spend a night in the 3D club**](https://soundhalo-live.ai.studio/?halo-demo) · [**Watch the two AIs fight**](https://soundhalo-live.ai.studio/?burn) · [**Try the camera AI**](https://soundhalo-live.ai.studio/?eyes) · [**Film**](https://soundhalo-live.ai.studio/?night)
+[**Spend a night in the 3D club**](https://soundhalo-live.ai.studio/?halo-demo) · [**Watch the two AIs fight**](https://soundhalo-live.ai.studio/?burn) · [**Try the camera AI**](https://soundhalo-live.ai.studio/?eyes) · [**Shout at a door box, offline**](https://soundhalo-live.ai.studio/?box) · [**Film**](https://soundhalo-live.ai.studio/?night)
 
 [![tests](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml)
 
@@ -29,7 +29,7 @@ In December 2025 a nightclub fire in Arpora, Goa killed 25 people. We started fr
 | [The basement kitchen had no emergency exit](https://navhindtimes.in/?p=449376) and some people ran down to it | The attacker finds that trap before opening night |
 | Few and narrow exits | The defender picks the repair, and cameras warn when a door is blocked |
 | No working fire alarm, and no announcement | Cameras see smoke, the music stops, the doors speak |
-| [No lit exit signs, no emergency lighting](https://navhindtimes.in/nightclub-blaze-major-failure-in-life-safety-preparedness-report/) | Each door box has its own battery and light |
+| [No lit exit signs, no emergency lighting](https://navhindtimes.in/nightclub-blaze-major-failure-in-life-safety-preparedness-report/) | Each door box has its own battery, light and AI |
 
 We do not claim it would have changed that night.
 
@@ -43,7 +43,18 @@ We do not claim it would have changed that night.
 
 **3. All night: what if a fire starts now?** Tonight's crowd and tonight's blocked doors go into the same model. 240 fires burn in a fraction of a second, and the manager hears one sentence.
 
-**4. In a real fire, the doors go on alone.** Cameras go blind in a power cut. A battery box at each door does not. If there is smoke, or the door does not open, it turns red and says: Not this way.
+**4. In a real fire, the AI stays on in every door.** Cameras go blind in a power cut and Gemini needs a network. A battery box at each door needs neither. Somebody shouts "this door is locked" in English, Hindi or Tamil. The AI in the box understands, the door turns red, and it sends people to the next one.
+
+**Each time something fails, a smaller AI takes over:**
+
+| What still works | The AI that is on | State today |
+| --- | --- | --- |
+| Everything | Gemini reads the plan photo and checks a picture of an exit | In the app |
+| No internet | YOLOX-Nano counts people, the random forest keeps burning tonight's club | In the app |
+| No power | A language AI in each box understands shouts | In the app with Gemini Nano inside Chrome. Planned box: [Gemma 4 on a Raspberry Pi 5](https://developers.googleblog.com/en/mastering-edge-ai-on-raspberry-pi-with-litert-and-gemma/) |
+| Battery low | Our own 32 KB net, and YAMNet for smoke alarms | In the app |
+
+**One limit on every AI: it can close a door, it can never open one.** Only sensors turn a door green. [`mind.test.ts`](src/shared/mind.test.ts) checks this in every possible case.
 
 ```mermaid
 flowchart LR
@@ -53,24 +64,27 @@ flowchart LR
   D --> T["Tonight's model<br>240 fires"]
   C["Existing cameras<br>YOLOX-Nano counts bodies"] --> T
   T --> M["Warning to the manager"]
-  D --> R["Rules for each door<br>checked by a person"]
-  R --> X["Battery box<br>no network needed"]
+  D --> X["Door box<br>offline AI, battery, sensors"]
+  S["Somebody shouts<br>this door is locked"] --> X
+  X --> L["Limit: AI may close a door<br>never open one"]
 ```
 
-| Where | What we use |
+| AI | Where it lives |
 | --- | --- |
-| AI, with time to think | [`hunt.ts`](src/shared/hunt.ts) attacks, [`repair.ts`](src/shared/repair.ts) defends, [`eyes.ts`](src/lib/eyes.ts) counts people, [`clubEyes.ts`](server/clubEyes.ts) reads plans and checks one picture of an exit with Gemini |
-| AI in the box | YAMNet hears smoke alarms on the device |
-| No AI | Choosing a door in a fire, and emergency speech. Tested rules and recorded lines do that |
+| Attacker, defender | [`hunt.ts`](src/shared/hunt.ts), [`repair.ts`](src/shared/repair.ts) |
+| People counter | [`people.ts`](src/shared/people.ts), [`eyes.ts`](src/lib/eyes.ts) |
+| Understands shouts, offline | [`mind.ts`](src/shared/mind.ts), trained by [`train-mind.ts`](scripts/train-mind.ts), and [`nano.ts`](src/lib/nano.ts) for Gemini Nano |
+| Gemini, with a network | [`clubEyes.ts`](server/clubEyes.ts) |
 
 ## What we tested
 
 | Check | Result |
 | --- | --- |
-| Automatic tests | 105 pass |
+| Automatic tests | 109 pass |
 | Attacker against random, same 1,000 tries, no repeats, 20 runs each | About 409 kinds of trap against about 111 |
 | Attack, repair, attack again | 404, then 374, 103 and 70 traps found |
 | 1,000 random fires that neither AI had seen | 117 traps became 11 after three repairs. The new doors can fail too |
+| The 32 KB net on 39 sentences it had not seen, in three languages, written by us | 39 understood |
 | 3D crowd of 140, middle of 40 crowds, last person out | 71.8 s without SoundHalo, 43.8 s if 7 in 10 follow the boxes, 55.6 s if 4 in 10 follow |
 
 A trap means at least 12 of 104 simulated people are caught in smoke or still inside after two minutes. All of this is our own simple model with an invented club. It finds weak spots to check. It does not certify a building or set a safe number of guests.
@@ -81,7 +95,8 @@ A trap means at least 12 of 104 simulated people are caught in smoke or still in
 - The people counter misses people in the dark and in thick crowds. Its error in a real club is not measured.
 - The camera marks in the 3D club come from the simulation. The real detector runs on the camera page.
 - How many people follow a box is our assumption.
-- The box is a program today. It needs a smoke sensor, a door sensor, a certified battery and a light.
+- The box is a program today. Gemma 4 on a Raspberry Pi, sensors and a certified battery come next.
+- Nobody has shouted at it in a loud room yet. Turning speech into text there is the hard part.
 - Konkani lines need a local speaker.
 - No box can add a missing door.
 
@@ -115,7 +130,7 @@ Everything except the Gemini features works without a key. For those, copy `.env
 | [`src/rooms/Burn.tsx`](src/rooms/Burn.tsx) | The wall of fires, the repairs and the plan editor |
 | [`src/rooms/HaloDemo.tsx`](src/rooms/HaloDemo.tsx) | The night in the 3D club |
 | [`src/rooms/Eyes.tsx`](src/rooms/Eyes.tsx) | The camera page |
-| [`src/rooms/ExitBox.tsx`](src/rooms/ExitBox.tsx) | The program inside a door box |
+| [`src/rooms/ExitBox.tsx`](src/rooms/ExitBox.tsx) | The program inside a door box, with its offline AI |
 | [`src/rooms/ClubNight.tsx`](src/rooms/ClubNight.tsx) | The film, drawn live |
 | [`src/shared/hall.ts`](src/shared/hall.ts) | Club routes, and sharing people between doors |
 | [`src/shared/crowd.ts`](src/shared/crowd.ts) | Crowd simulation |
