@@ -21,8 +21,13 @@ export function parsePlan(raw: string): PlanReading {
   for (const [i, d] of (Array.isArray(a.doors) ? a.doors : []).slice(0, 8).entries()) {
     const x = Number(d?.column); const y = Number(d?.row); const side = SIDES.find((s) => s === d?.side);
     if (!side || !Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= COLS || y < 0 || y >= ROWS) return no('');
+    // Outer walls take up squares on a drawing, so a door is often read on the wall itself. Step inside to the first open square.
+    const [sx, sy] = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] }[side];
+    let cx = x; let cy = y;
+    for (let i = 0; i < 3 && !/[.KT]/.test(rows[cy]?.[cx] ?? ''); i++) { cx += sx; cy += sy; }
+    const cell = /[.KT]/.test(rows[cy]?.[cx] ?? '') ? cy * COLS + cx : y * COLS + x;
     const w = Number(d?.width_metres);
-    doors.push({ id: `door-${i + 1}`, name: clean(d?.name, 24) || `Door ${i + 1}`, cell: y * COLS + x, side, width: w >= 0.6 && w <= 4 ? w : 1.2 });
+    doors.push({ id: `door-${i + 1}`, name: clean(d?.name, 24) || `Door ${i + 1}`, cell, side, width: w >= 0.6 && w <= 4 ? w : 1.2 });
   }
   const plan: Plan = { squares: rows.join(''), doors, guests: 90, staff: /K/.test(rows.join('')) ? 14 : 0 };
   const bad = planProblem(plan);

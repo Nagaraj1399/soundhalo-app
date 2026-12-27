@@ -14,6 +14,10 @@ test('a bad plan is refused in words: no doors, a door in a wall, wrong size, no
     const r = parsePlan(JSON.stringify(bad)); assert.equal(r.plan, null); assert.ok(r.problem.length > 5);
   }
   assert.equal(parsePlan('nonsense').plan, null);
+  // A door read on the outer wall is moved to the open floor beside it
+  const box = ['##########', ...Array.from({ length: 8 }, () => '#........#'), '##########'];
+  const r = parsePlan(JSON.stringify({ readable: true, rows: box, doors: [{ name: 'Exit', row: 4, column: 9, side: 'east' }] }));
+  assert.equal(r.plan!.doors[0].cell, 48);
 });
 test('an exit is never called clear when the answer is broken', () => {
   assert.equal(parseLook('oops').exit, 'cannot tell');
