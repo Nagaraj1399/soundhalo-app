@@ -1,6 +1,6 @@
 {
   "name": "SoundHalo",
-  "description": "In a fire, follow the light. The club's own party lights paint the way out on the floor. No phone needed.",
+  "description": "Our AI tries to trap people in a simulated nightclub 1,000 times, so the owner can repair it first. If the power dies in a real fire, the doors still speak.",
   "requestFramePermissions": [
     "microphone",
     "camera"
