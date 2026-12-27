@@ -1,5 +1,5 @@
-// Serves the MediaPipe audio runtime from our own origin so listening works without a CDN.
+// Serves the alarm hearing and person finding runtimes from our own origin, so they work without a CDN.
 import { cpSync, mkdirSync } from 'node:fs';
-const from = 'node_modules/@mediapipe/tasks-audio/wasm';
 mkdirSync('public/mediapipe', { recursive: true });
-cpSync(from, 'public/mediapipe', { recursive: true });
+cpSync('node_modules/@mediapipe/tasks-audio/wasm', 'public/mediapipe', { recursive: true });
+cpSync('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', 'public/mediapipe/ort-wasm-simd-threaded.wasm');
