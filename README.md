@@ -6,7 +6,9 @@
 
 AI for nightclubs. It attacks the plan before opening, watches the exits all night through the cameras the club already has, and stays awake in every door when the power and the network die.
 
-[**Spend a night in the 3D club**](https://soundhalo-live.ai.studio/?halo-demo) · [**Watch the two AIs fight**](https://soundhalo-live.ai.studio/?burn) · [**Try the camera AI**](https://soundhalo-live.ai.studio/?eyes) · [**Shout at a door box, offline**](https://soundhalo-live.ai.studio/?box) · [**Film**](https://soundhalo-live.ai.studio/?night)
+[**Spend a night in the 3D club**](https://soundhalo-live.ai.studio/?halo-demo) · [**Watch the two AIs fight**](https://soundhalo-live.ai.studio/?burn) · [**Try the camera AI**](https://soundhalo-live.ai.studio/?eyes) · [**Shout at a door box, offline**](https://soundhalo-live.ai.studio/?box) 
+
+[Film, 1 min 43 s](https://drive.google.com/file/d/1SPkOvrHvWmevNrlVXv-nqdrEBWPcj0_i/view) · [Round 1 deck, PDF](https://drive.google.com/file/d/1aA0QAzObV896RlrzAcaQpQUH-DuG9xFI/view)
 
 [![tests](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml)
 
@@ -19,6 +21,13 @@ AI for nightclubs. It attacks the plan before opening, watches the exits all nig
 By team **Prompt-ly & Furious**, for our Goa Buildathon '27 idea (Open Innovation).
 
 > **This is our test build, made before the event to check the idea.** The event asks for code written during its 36 hours, so in Goa we will write the app fresh in a new repository.
+
+## Try it in two minutes
+
+1. [Spend a night in the 3D club](https://soundhalo-live.ai.studio/?halo-demo). Clear the blocked door, start a fire, then shout to a box in the dark.
+2. [Watch the two AIs fight](https://soundhalo-live.ai.studio/?burn). Pick a club or draw your own, then tap any square to replay that fire.
+3. [Shout at a door box](https://soundhalo-live.ai.studio/?box). Start it, turn off your Wi-Fi, and type "gate pe tala laga hai".
+4. [Point your camera at people](https://soundhalo-live.ai.studio/?eyes). The counting runs in your browser.
 
 ## Why
 
@@ -44,6 +53,10 @@ We do not claim it would have changed that night.
 **3. All night: what if a fire starts now?** Tonight's crowd and tonight's blocked doors go into the same model. 240 fires burn in a fraction of a second, and the manager hears one sentence.
 
 **4. In a real fire, the AI stays on in every door.** Cameras go blind in a power cut and Gemini needs a network. A battery box at each door needs neither. Somebody shouts "this door is locked" in English, Hindi or Tamil. The AI in the box understands, the door turns red, and it sends people to the next one.
+
+<img src="docs/dark.jpg" width="820" alt="3D club with the power gone. Smoke is at the main door, its box is red, and people turn to the next green door">
+
+*Power gone, smoke at the main door. Its box turns red and people turn to the next green one.*
 
 **Each time something fails, a smaller AI takes over:**
 
