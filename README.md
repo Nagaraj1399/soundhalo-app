@@ -42,6 +42,16 @@ In December 2025 a nightclub fire in Arpora, Goa killed 25 people. We started fr
 
 We do not claim it would have changed that night.
 
+## How it works
+
+<img src="docs/how-it-works.png" alt="Four steps. Before opening, one AI looks for fires that trap people and another repairs the club. While people dance, cameras count bodies. All night, 240 simulated fires warn the manager. In a real fire, a battery box with offline AI stays on at each door">
+
+## Architecture
+
+<img src="docs/architecture.png" alt="Architecture. The floor plan goes to Gemini in the cloud, then to the attacker and defender AIs on the club computer. Cameras feed a people counter and tonight's model, which warns the manager. A battery box at every door listens, thinks offline, passes a safety limit and then shows a light and speaks">
+
+Only the Gemini steps need the internet. Without them, a person draws the plan and checks the exits. In the test build each part runs on its own page. Joining the real cameras to the live night is work for Goa.
+
 ## One job for AI, at four moments
 
 <img src="docs/burn.gif" width="640" alt="A wall of 1,000 small floor plans turns red where the AI chooses the fires, then almost dark after three repairs">
@@ -69,19 +79,6 @@ We do not claim it would have changed that night.
 
 **One limit on every AI: it can close a door, it can never open one.** Only sensors turn a door green. [`mind.test.ts`](src/shared/mind.test.ts) checks this in every possible case.
 
-```mermaid
-flowchart LR
-  P["Plan or photo<br>Gemini reads, a person corrects"] --> A["Attacker<br>random forest"]
-  A --> D["Defender<br>picks a repair"]
-  D -- "attack again" --> A
-  D --> T["Tonight's model<br>240 fires"]
-  C["Existing cameras<br>YOLOX-Nano counts bodies"] --> T
-  T --> M["Warning to the manager"]
-  D --> X["Door box<br>offline AI, battery, sensors"]
-  S["Somebody shouts<br>this door is locked"] --> X
-  X --> L["Limit: AI may close a door<br>never open one"]
-```
-
 | AI | Where it lives |
 | --- | --- |
 | Attacker, defender | [`hunt.ts`](src/shared/hunt.ts), [`repair.ts`](src/shared/repair.ts) |
@@ -90,6 +87,8 @@ flowchart LR
 | Gemini, with a network | [`clubEyes.ts`](server/clubEyes.ts) |
 
 ## What we tested
+
+Every change to `main` runs the type check, all 109 tests and a full build in [GitHub Actions](https://github.com/Nagaraj1399/soundhalo-app/actions).
 
 | Check | Result |
 | --- | --- |
@@ -131,27 +130,39 @@ npm test
 
 Everything except the Gemini features works without a key. For those, copy `.env.example` to `.env` and set `GEMINI_API_KEY`.
 
-## Find your way in the code
+## Project structure
 
-| Path | What it does |
-| --- | --- |
-| [`src/shared/burn.ts`](src/shared/burn.ts) | The fast fire and crowd model |
-| [`src/shared/hunt.ts`](src/shared/hunt.ts) | The attacker, and the check of what a box can know |
-| [`src/shared/repair.ts`](src/shared/repair.ts) | The defender, the duel, and the last test |
-| [`src/shared/tonight.ts`](src/shared/tonight.ts) | "What if a fire starts now?" |
-| [`src/shared/people.ts`](src/shared/people.ts), [`src/lib/eyes.ts`](src/lib/eyes.ts) | Finding people in a camera picture |
-| [`src/rooms/Burn.tsx`](src/rooms/Burn.tsx) | The wall of fires, the repairs and the plan editor |
-| [`src/rooms/HaloDemo.tsx`](src/rooms/HaloDemo.tsx) | The night in the 3D club |
-| [`src/rooms/Eyes.tsx`](src/rooms/Eyes.tsx) | The camera page |
-| [`src/rooms/ExitBox.tsx`](src/rooms/ExitBox.tsx) | The program inside a door box, with its offline AI |
-| [`src/rooms/ClubNight.tsx`](src/rooms/ClubNight.tsx) | The film, drawn live |
-| [`src/shared/hall.ts`](src/shared/hall.ts) | Club routes, and sharing people between doors |
-| [`src/shared/crowd.ts`](src/shared/crowd.ts) | Crowd simulation |
-| [`src/shared/building.ts`](src/shared/building.ts), [`hazard.ts`](src/shared/hazard.ts) | Earlier hotel experiment: routes for fire, tsunami and earthquake |
-| [`src/twin/`](src/twin) | 3D club (Three.js) |
-| [`server/club.ts`](server/club.ts), [`server/hotel.ts`](server/hotel.ts) | Live events and the log (SQLite) |
-| [`server/hotelAi.ts`](server/hotelAi.ts) | Floor plan reading with Gemini |
-| [`server/official.ts`](server/official.ts) | Government alerts from the NDMA SACHET feed |
+```text
+soundhalo-app
+├── server.ts              starts the web server
+├── server/                needs a network
+│   ├── clubEyes.ts        Gemini reads a plan, looks at an exit
+│   ├── club.ts            live events and the log (SQLite)
+│   ├── official.ts        government alerts, NDMA SACHET feed
+│   └── hotel.ts, hotelAi.ts   earlier hotel experiment
+├── src/
+│   ├── shared/            the models, no screen, all tested
+│   │   ├── burn.ts        fire and crowd model
+│   │   ├── hunt.ts        attacker AI
+│   │   ├── repair.ts      defender AI and the last test
+│   │   ├── tonight.ts     what if a fire starts now?
+│   │   ├── people.ts      reads the people detector's answer
+│   │   ├── mind.ts        32 KB net and the safety limit
+│   │   └── hall.ts, crowd.ts   routes and the 3D crowd
+│   ├── lib/               what the browser can do
+│   │   ├── eyes.ts        YOLOX-Nano on a camera picture
+│   │   ├── nano.ts        Gemini Nano inside Chrome
+│   │   └── listener.ts    hears smoke alarms (YAMNet)
+│   ├── rooms/             one file for each page
+│   │   ├── HaloDemo.tsx   a night in the 3D club
+│   │   ├── Burn.tsx       the two AIs fight, plan editor
+│   │   ├── Eyes.tsx       camera page
+│   │   └── ExitBox.tsx    door box, offline
+│   └── twin/              3D club (Three.js)
+├── scripts/train-mind.ts  trains the 32 KB net
+├── public/eyes/           YOLOX-Nano model
+└── .github/workflows/     tests on every change
+```
 
 **Stack:** React, TypeScript, Three.js, Web Audio, Node.js, Express, SQLite, Gemini, ONNX Runtime, MediaPipe.
 
