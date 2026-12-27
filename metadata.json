@@ -1,6 +1,6 @@
 {
   "name": "SoundHalo",
-  "description": "Our AI tries to trap people in a simulated nightclub 1,000 times, so the owner can repair it first. If the power dies in a real fire, the doors still speak.",
+  "description": "Two AIs fight over a nightclub's plan before it opens. Cameras watch its exits all night. When the power and the network die, a small AI stays awake in every door.",
   "requestFramePermissions": [
     "microphone",
     "camera"
