@@ -2,17 +2,17 @@
 
 # SoundHalo
 
-### Burn the club before it opens.
+### Find the trap before the fire does.
 
-Our AI tries to trap people in a simulated nightclub 1,000 times, so the owner can repair it first. If the power dies in a real fire, the doors still speak.
+AI for nightclubs. It attacks the plan before opening, watches the exits all night through the cameras the club already has, and still speaks at every door when the power dies.
 
-[**Watch the AI try**](https://soundhalo-live.ai.studio/?burn) · [**Cut the power in the 3D club**](https://soundhalo-live.ai.studio/?halo-demo) · [**Turn an old phone into an exit box**](https://soundhalo-live.ai.studio/?box) · [**Film**](https://soundhalo-live.ai.studio/?night)
+[**Spend a night in the 3D club**](https://soundhalo-live.ai.studio/?halo-demo) · [**Watch the two AIs fight**](https://soundhalo-live.ai.studio/?burn) · [**Try the camera AI**](https://soundhalo-live.ai.studio/?eyes) · [**Film**](https://soundhalo-live.ai.studio/?night)
 
 [![tests](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml)
 
-<img src="docs/burn.gif" width="640" alt="A wall of 1,000 small floor plans turns red where the AI chooses the fires, then dark after two repairs">
+<img src="docs/night.jpg" width="820" alt="3D club at midnight. A camera AI marks 140 simulated people and circles a door that is blocked by boxes">
 
-*Each square is one simulated fire. The wall turns red when the AI starts to choose, and dark after two repairs.*
+*Midnight in the demo club. Boxes block the garden door, so 31 of 240 fires would trap people. Clear it and 31 becomes 20.*
 
 </div>
 
@@ -26,59 +26,68 @@ In December 2025 a nightclub fire in Arpora, Goa killed 25 people. We started fr
 
 | What reports describe | What SoundHalo does |
 | --- | --- |
-| [The basement kitchen had no emergency exit](https://navhindtimes.in/?p=449376) and some people ran down to it | The AI finds that trap before opening night |
-| No working fire alarm, and no announcement | A box needs only smoke or an alarm sound to speak |
-| [No lit exit signs, no emergency lighting](https://navhindtimes.in/nightclub-blaze-major-failure-in-life-safety-preparedness-report/) | Each box has its own battery and light |
-| Few and narrow exits | The AI shows which door fails and which repair helps |
+| [The basement kitchen had no emergency exit](https://navhindtimes.in/?p=449376) and some people ran down to it | The attacker finds that trap before opening night |
+| Few and narrow exits | The defender picks the repair, and cameras warn when a door is blocked |
+| No working fire alarm, and no announcement | Cameras see smoke, the music stops, the doors speak |
+| [No lit exit signs, no emergency lighting](https://navhindtimes.in/nightclub-blaze-major-failure-in-life-safety-preparedness-report/) | Each door box has its own battery and light |
 
 We do not claim it would have changed that night.
 
-## How it works
+## One job for AI, at four moments
 
-**1. Burn it.** A small crowd model runs one fire in about a millisecond. The first 250 fires are random. A random forest learns from them which mix of fire start, smoke speed, locked door and broken box traps people, then picks the next 50 fires, again and again. This is active learning.
+<img src="docs/burn.gif" width="640" alt="A wall of 1,000 small floor plans turns red where the AI chooses the fires, then almost dark after three repairs">
 
-**2. Repair it.** Tick a repair and the same 1,000 fires burn again.
+**1. Before opening, two AIs fight over the plan.** The attacker is a random forest. It learns from every simulated fire which kind traps people and picks the next 50. The defender burns thousands more fires to choose one repair. Then the attacker starts again on the repaired club. It always gets the last word.
 
-<img src="docs/dark.jpg" width="640" alt="3D club with the power gone: only the battery boxes at the doors shine green">
+**2. While people dance, the cameras count.** YOLOX-Nano finds bodies in the picture, inside the browser. No face recognition, no picture kept.
 
-**3. Box it.** A box at each door has its own battery, voice and rules. A clear door calls people. A door with smoke, or stairs that lead nowhere, turns red and says: Not this way.
+**3. All night: what if a fire starts now?** Tonight's crowd and tonight's blocked doors go into the same model. 240 fires burn in a fraction of a second, and the manager hears one sentence.
+
+**4. In a real fire, the doors go on alone.** Cameras go blind in a power cut. A battery box at each door does not. If there is smoke, or the door does not open, it turns red and says: Not this way.
 
 ```mermaid
 flowchart LR
-  P["Club plan"] --> F["Fire and crowd model<br>1 ms a fire"]
-  F --> H["AI hunter<br>random forest"]
-  H -- "next 50 fires" --> F
-  H --> R["Repair test<br>same fires again"]
-  R --> B["Rules for each box<br>checked by a person"]
-  B --> X["Battery box<br>no network needed"]
+  P["Plan or photo<br>Gemini reads, a person corrects"] --> A["Attacker<br>random forest"]
+  A --> D["Defender<br>picks a repair"]
+  D -- "attack again" --> A
+  D --> T["Tonight's model<br>240 fires"]
+  C["Existing cameras<br>YOLOX-Nano counts bodies"] --> T
+  T --> M["Warning to the manager"]
+  D --> R["Rules for each door<br>checked by a person"]
+  R --> X["Battery box<br>no network needed"]
 ```
 
 | Where | What we use |
 | --- | --- |
-| AI before the fire | The hunter in [`src/shared/hunt.ts`](src/shared/hunt.ts) |
-| AI in the box | YAMNet hears smoke alarms on the device. The sound never leaves it |
+| AI, with time to think | [`hunt.ts`](src/shared/hunt.ts) attacks, [`repair.ts`](src/shared/repair.ts) defends, [`eyes.ts`](src/lib/eyes.ts) counts people, [`clubEyes.ts`](server/clubEyes.ts) reads plans and checks one picture of an exit with Gemini |
+| AI in the box | YAMNet hears smoke alarms on the device |
 | No AI | Choosing a door in a fire, and emergency speech. Tested rules and recorded lines do that |
 
 ## What we tested
 
 | Check | Result |
 | --- | --- |
-| Automatic tests | 96 pass |
-| AI against random, same 1,000 tries, 20 runs each | About 139 kinds of deadly fire against about 60 |
-| Two repairs in the demo club | 140 deadly fires became 7 |
-| Simulated crowd of 80 in the 3D club, median of 60 crowds | Last person out in 43.7 s with no boxes, 28.0 s if 7 in 10 follow them, 34.5 s if 4 in 10 follow |
+| Automatic tests | 105 pass |
+| Attacker against random, same 1,000 tries, no repeats, 20 runs each | About 409 kinds of trap against about 111 |
+| Attack, repair, attack again | 404, then 374, 103 and 70 traps found |
+| 1,000 random fires that neither AI had seen | 117 traps became 11 after three repairs. The new doors can fail too |
+| 3D crowd of 140, middle of 40 crowds, last person out | 71.8 s without SoundHalo, 43.8 s if 7 in 10 follow the boxes, 55.6 s if 4 in 10 follow |
 
-Deadly means at least 12 of 104 simulated people are caught in smoke. All of this is our own simple model with an invented club. It finds weak spots to check. It does not certify a building or set a safe number of guests.
+A trap means at least 12 of 104 simulated people are caught in smoke or still inside after two minutes. All of this is our own simple model with an invented club. It finds weak spots to check. It does not certify a building or set a safe number of guests.
 
 ## Not proven yet
 
-- No real club, real smoke or real crowd. The fire model needs an expert's check.
+- No real club, real smoke or real crowd. The fire model needs a fire professional's check.
+- The people counter misses people in the dark and in thick crowds. Its error in a real club is not measured.
+- The camera marks in the 3D club come from the simulation. The real detector runs on the camera page.
 - How many people follow a box is our assumption.
-- On a phone, smoke is a button. A real box needs a smoke sensor, a certified battery and a light.
-- The demo club is fixed. Drawing your own plan comes next.
-- The box page needs a network to open, then works without one. Reading the charger works in Chrome on Android, not on iPhone.
+- The box is a program today. It needs a smoke sensor, a door sensor, a certified battery and a light.
 - Konkani lines need a local speaker.
 - No box can add a missing door.
+
+## Work that came before
+
+Live crowd simulation with warnings (US patent 11417106), AI for changing exit signs (NIST Safe Step) and directional sounders all exist. We found no product for clubs that joins the attack, the repair, the live night and stand-alone boxes. We may have missed one.
 
 SoundHalo works beside certified alarms, exit signs, emergency lights and trained staff. It replaces none of them.
 
@@ -99,11 +108,15 @@ Everything except the Gemini features works without a key. For those, copy `.env
 | Path | What it does |
 | --- | --- |
 | [`src/shared/burn.ts`](src/shared/burn.ts) | The fast fire and crowd model |
-| [`src/shared/hunt.ts`](src/shared/hunt.ts) | The AI hunter, and the check of what a box can know |
-| [`src/rooms/Burn.tsx`](src/rooms/Burn.tsx) | The wall of fires and the repairs |
-| [`src/rooms/ExitBox.tsx`](src/rooms/ExitBox.tsx) | One exit box on a phone |
-| [`src/rooms/HaloDemo.tsx`](src/rooms/HaloDemo.tsx) | The 3D club where you start a fire and the power dies |
-| [`src/rooms/ClubNight.tsx`](src/rooms/ClubNight.tsx) | The one-minute film, drawn live |
+| [`src/shared/hunt.ts`](src/shared/hunt.ts) | The attacker, and the check of what a box can know |
+| [`src/shared/repair.ts`](src/shared/repair.ts) | The defender, the duel, and the last test |
+| [`src/shared/tonight.ts`](src/shared/tonight.ts) | "What if a fire starts now?" |
+| [`src/shared/people.ts`](src/shared/people.ts), [`src/lib/eyes.ts`](src/lib/eyes.ts) | Finding people in a camera picture |
+| [`src/rooms/Burn.tsx`](src/rooms/Burn.tsx) | The wall of fires, the repairs and the plan editor |
+| [`src/rooms/HaloDemo.tsx`](src/rooms/HaloDemo.tsx) | The night in the 3D club |
+| [`src/rooms/Eyes.tsx`](src/rooms/Eyes.tsx) | The camera page |
+| [`src/rooms/ExitBox.tsx`](src/rooms/ExitBox.tsx) | The program inside a door box |
+| [`src/rooms/ClubNight.tsx`](src/rooms/ClubNight.tsx) | The film, drawn live |
 | [`src/shared/hall.ts`](src/shared/hall.ts) | Club routes, and sharing people between doors |
 | [`src/shared/crowd.ts`](src/shared/crowd.ts) | Crowd simulation |
 | [`src/shared/building.ts`](src/shared/building.ts), [`hazard.ts`](src/shared/hazard.ts) | Earlier hotel experiment: routes for fire, tsunami and earthquake |
@@ -112,4 +125,6 @@ Everything except the Gemini features works without a key. For those, copy `.env
 | [`server/hotelAi.ts`](server/hotelAi.ts) | Floor plan reading with Gemini |
 | [`server/official.ts`](server/official.ts) | Government alerts from the NDMA SACHET feed |
 
-**Stack:** React, TypeScript, Three.js, Web Audio, Node.js, Express, SQLite, Gemini, MediaPipe.
+**Stack:** React, TypeScript, Three.js, Web Audio, Node.js, Express, SQLite, Gemini, ONNX Runtime, MediaPipe.
+
+**Model:** `public/eyes/yolox_nano.onnx` is YOLOX-Nano by Megvii, Apache License 2.0.

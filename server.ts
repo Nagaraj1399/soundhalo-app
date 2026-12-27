@@ -7,6 +7,7 @@ import { registerExitMapRoutes } from './server/exitMap';
 import { registerHelpRoutes } from './server/help';
 import { registerHotelRoutes } from './server/hotel';
 import { registerClubRoutes } from './server/club';
+import { registerClubEyesRoutes } from './server/clubEyes';
 
 const PORT = Number(process.env.PORT || 3000);
 const dist = path.resolve(process.cwd(), 'dist');
@@ -26,6 +27,7 @@ registerExitMapRoutes(app);
 registerHelpRoutes(app);
 registerHotelRoutes(app);
 registerClubRoutes(app);
+registerClubEyesRoutes(app);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
 if (built) {
