@@ -33,6 +33,21 @@ export interface ClubTwinProps {
   /** Optional click callback when a floor cell is tapped (used on ClubDesk). */
   onCellClick?: (cell: number) => void;
   className?: string;
+  /** Colour per exit id: doors, sound rings and each phone share it, so one look explains who was sent where. */
+  exitColors?: Record<string, number>;
+  /** Exit id spoken by this person's phone right now, or null when the person has no SoundHalo phone. */
+  phoneExit?: (a: CrowdAgent) => string | null;
+  /** Halo Man: `lead` runs him along the club's own screens to clear doors; `host` stands him on the floor as presenter. */
+  haloScreens?: boolean;
+  haloLead?: boolean;
+  haloHost?: { x: number; z: number; yaw: number; pose: 'waving' | 'running' | 'standing'; walked?: number } | null;
+  /** Fixed film camera [x, y, z, lookX, lookY, lookZ, fov]. Overrides orbit. */
+  shot?: number[];
+  /** Screen positions (0..1) of these agents' heads, reported after each frame. */
+  track?: number[];
+  onTrack?: (pts: Record<number, { x: number; y: number; out: boolean }>) => void;
+  /** Draw every guest even on a software renderer (used when filming). */
+  fullCrowd?: boolean;
 }
 
 const FLAME_VERT = /* glsl */ `
@@ -204,12 +219,21 @@ export function Club({
   autoplay = false,
   onCellClick,
   className = '',
+  exitColors,
+  phoneExit,
+  haloScreens = false,
+  haloLead = false,
+  haloHost = null,
+  shot,
+  track,
+  onTrack,
+  fullCrowd = false,
 }: ClubTwinProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglOk, setWebglOk] = useState(true);
 
-  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick });
-  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick };
+  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack });
+  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack };
 
   useEffect(() => {
     if (!hasWebGLSupport()) {
@@ -244,7 +268,7 @@ export function Club({
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
     const isSoftware = /swiftshader|llvmpipe|software/i.test(gpuStr);
-    const maxInstancedCrowd = isSoftware ? 48 : 80;
+    const maxInstancedCrowd = isSoftware && !fullCrowd ? 48 : 80;
     const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     const scene = new THREE.Scene();
@@ -793,7 +817,34 @@ export function Club({
     const crowdLeftLegs = new THREE.InstancedMesh(legGeo, instLegMat, maxInstancedCrowd);
     const crowdRightLegs = new THREE.InstancedMesh(legGeo, instLegMat, maxInstancedCrowd);
 
+    const handGeo = trackGeo(new THREE.SphereGeometry(0.046, 8, 6));
+    handGeo.translate(0, -0.41, 0);
+    const shoeGeo = trackGeo(new THREE.CapsuleGeometry(0.05, 0.13, 3, 6));
+    shoeGeo.rotateX(Math.PI / 2);
+    shoeGeo.translate(0, -0.67, 0.05);
+    const instShoeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1a1a1e, roughness: 0.6 }));
+    const crowdHandsL = new THREE.InstancedMesh(handGeo, instHeadMat, maxInstancedCrowd);
+    const crowdHandsR = new THREE.InstancedMesh(handGeo, instHeadMat, maxInstancedCrowd);
+    const crowdShoesL = new THREE.InstancedMesh(shoeGeo, instShoeMat, maxInstancedCrowd);
+    const crowdShoesR = new THREE.InstancedMesh(shoeGeo, instShoeMat, maxInstancedCrowd);
+
+    // One glowing phone in each pocket plus a floor ring, in the colour of the door it names
+    const MAXP = 90;
+    const phoneMat = trackMat(new THREE.MeshBasicMaterial({ toneMapped: false }));
+    const phones = new THREE.InstancedMesh(trackGeo(new THREE.BoxGeometry(0.1, 0.19, 0.03)), phoneMat, MAXP);
+    const auraMat = trackMat(new THREE.MeshBasicMaterial({ map: sharedTex.warmGlow, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    const auras = new THREE.InstancedMesh(trackGeo(new THREE.PlaneGeometry(1.1, 1.1)), auraMat, MAXP);
+    const ringMat = trackMat(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+    const ringG = trackGeo(new THREE.RingGeometry(0.27, 0.37, 24));
+    ringG.rotateX(-Math.PI / 2);
+    const phoneRings = new THREE.InstancedMesh(ringG, ringMat, MAXP);
+    for (const m of [phones, auras, phoneRings]) { m.frustumCulled = false; m.visible = false; scene.add(m); }
+
     const allCrowdMeshes = [
+      crowdHandsL,
+      crowdHandsR,
+      crowdShoesL,
+      crowdShoesR,
       crowdHeads,
       crowdHair,
       crowdTorsos,
@@ -804,6 +855,7 @@ export function Club({
     ];
     for (const m of allCrowdMeshes) {
       m.frustumCulled = false;
+      m.castShadow = true;
       scene.add(m);
     }
 
@@ -821,6 +873,8 @@ export function Club({
       crowdRightArms.setColorAt(i, _col);
       _col.setHex(skinHex);
       crowdHeads.setColorAt(i, _col);
+      crowdHandsL.setColorAt(i, _col);
+      crowdHandsR.setColorAt(i, _col);
       _col.setHex(hairHex);
       crowdHair.setColorAt(i, _col);
       _col.setHex(pantsHex);
@@ -829,6 +883,80 @@ export function Club({
     }
     for (const m of allCrowdMeshes) {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+
+    // --- Halo Man on the club's own screens ---
+    const HALO = 0x39ff88;
+    const makeHalo = (solid: boolean) => {
+      const rig = createPerson({ role: 'deaf', castShadow: false });
+      const flat = trackMat(solid
+        ? new THREE.MeshStandardMaterial({ color: 0x0c5a32, emissive: HALO, emissiveIntensity: 0.62, roughness: 0.35 })
+        : new THREE.MeshBasicMaterial({ color: HALO, toneMapped: false }));
+      rig.actor.traverse((o) => { if (o instanceof THREE.Mesh) o.material = flat; });
+      const crown = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.2, 0.022, 8, 40)),
+        trackMat(new THREE.MeshBasicMaterial({ color: 0xeafff2, toneMapped: false })),
+      );
+      crown.rotation.x = Math.PI / 2 - 0.22;
+      crown.position.y = 1.86;
+      rig.actor.add(crown);
+      rig.root.visible = false;
+      scene.add(rig.root);
+      return rig;
+    };
+    const host3d = makeHalo(true);
+    const hostGlow = new THREE.PointLight(HALO, 0, 5, 1.6);
+    scene.add(hostGlow);
+
+    // Screens: stage LED wall, then a strip on the wall beside each door. [x0,z0 -> x1,z1], base height, figure size
+    interface Lane { exit: string; from: [number, number]; to: [number, number]; y: number; size: number; men: PersonRig[] }
+    const zS = -halfD + 0.16;
+    const xW = -halfW + 0.1;
+    const xE = halfW - 0.1;
+    const lanes: Lane[] = [
+      { exit: 'garden', from: [-0.6, zS], to: [-5.8, zS], y: 0.95, size: 1.12, men: [] },
+      { exit: 'main', from: [0.6, zS], to: [5.8, zS], y: 0.95, size: 1.12, men: [] },
+      { exit: 'garden', from: [xW, -4.7], to: [xW, -1.2], y: 0.32, size: 0.92, men: [] },
+      { exit: 'kitchen', from: [xW, 1.3], to: [xW, 4.9], y: 0.32, size: 0.92, men: [] },
+      { exit: 'main', from: [xE, -4.7], to: [xE, -1.2], y: 0.32, size: 0.92, men: [] },
+      { exit: 'terrace', from: [xE, 1.3], to: [xE, 6.5], y: 0.32, size: 0.92, men: [] },
+    ];
+    const ledMats: { mat: THREE.MeshBasicMaterial; lane: Lane | null }[] = [];
+    const addLed = (x: number, y: number, z: number, w: number, h: number, ry: number, lane: Lane | null) => {
+      const frame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.12, h + 0.12, 0.06)), darkMetalMat);
+      frame.position.set(x, y, z);
+      frame.rotation.y = ry;
+      const mat = trackMat(new THREE.MeshBasicMaterial({ color: 0x1b1030, toneMapped: false }));
+      const face = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(w, h)), mat);
+      face.position.set(0, 0, 0.034);
+      frame.add(face);
+      scene.add(frame);
+      ledMats.push({ mat, lane });
+    };
+    if (haloScreens) {
+      addLed(-3.05, 1.95, -halfD + 0.05, 6.0, 2.35, 0, lanes[0]);
+      addLed(3.05, 1.95, -halfD + 0.05, 6.0, 2.35, 0, lanes[1]);
+      addLed(-halfW + 0.02, 1.2, -2.95, 4.0, 1.9, Math.PI / 2, lanes[2]);
+      addLed(-halfW + 0.02, 1.2, 3.05, 4.1, 1.9, Math.PI / 2, lanes[3]);
+      addLed(halfW - 0.02, 1.2, -2.95, 4.0, 1.9, -Math.PI / 2, lanes[4]);
+      addLed(halfW - 0.02, 1.2, 3.9, 5.5, 1.9, -Math.PI / 2, lanes[5]);
+      for (const l of lanes) for (let k = 0; k < 2; k++) l.men.push(makeHalo(false));
+    }
+
+    // Filming only: the same jointed people as the main characters, instead of the light instanced crowd
+    const filmRigs: PersonRig[] = [];
+    if (fullCrowd) {
+      const shirts = [0x31485f, 0x7d3040, 0xd9d2c4, 0x2f5d50, 0xb9853a, 0x23252b, 0x5a4a78, 0xa3543c, 0x8fa7b8, 0x6b2f55];
+      const pants = [0x1d2430, 0x2b2b30, 0x3b3f4a, 0x4a3b30, 0x15171b];
+      for (let i = 2; i < 80; i++) {
+        const rig = createPerson({
+          role: 'deaf', shirtColor: shirts[(i * 7) % shirts.length], pantsColor: pants[(i * 3) % pants.length],
+          skinColor: CROWD_SKINS[(i * 5) % CROWD_SKINS.length], hairColor: [0x17120f, 0x241a14, 0x3a261a][i % 3],
+          longHair: i % 5 < 2, castShadow: i % 2 === 0,
+        });
+        scene.add(rig.root);
+        filmRigs.push(rig);
+      }
     }
 
     // --- Orbit & Zoom Controls (Closer whole-club framing) ---
@@ -921,6 +1049,10 @@ export function Club({
 
     const setZeroAll = (idx: number) => {
       _m4.makeScale(0, 0, 0);
+      crowdHandsL.setMatrixAt(idx, _m4);
+      crowdHandsR.setMatrixAt(idx, _m4);
+      crowdShoesL.setMatrixAt(idx, _m4);
+      crowdShoesR.setMatrixAt(idx, _m4);
       crowdHeads.setMatrixAt(idx, _m4);
       crowdHair.setMatrixAt(idx, _m4);
       crowdTorsos.setMatrixAt(idx, _m4);
@@ -931,14 +1063,15 @@ export function Club({
     };
 
     const renderFrame = (nowMs: number) => {
-      rafId = requestAnimationFrame(renderFrame);
-      if (document.hidden || !inView) {
+      const filmT = (window as unknown as { __filmT?: number }).__filmT;
+      if (filmT === undefined) rafId = requestAnimationFrame(renderFrame);
+      if (filmT === undefined && (document.hidden || !inView)) {
         prevMs = nowMs;
         return;
       }
       const dt = Math.min(0.08, Math.max(0.001, (nowMs - prevMs) / 1000));
       prevMs = nowMs;
-      elapsed += dt;
+      elapsed = filmT ?? elapsed + dt;
 
       const cur = propsRef.current;
 
@@ -1006,7 +1139,7 @@ export function Club({
         // Without SoundHalo: plain exit signs only, no floor beacon glow and no green sound rings
         ev.glowMesh.visible = showTalking;
         if (showTalking) {
-          ev.glowMat.color.setHex(blocked ? 0xef4444 : 0x32e054);
+          ev.glowMat.color.setHex(blocked ? 0xef4444 : cur.exitColors?.[ev.id] ?? 0x32e054);
           ev.glowMat.opacity = alarm ? (blocked ? 0.55 : 0.72) : 0.25;
         }
 
@@ -1019,6 +1152,7 @@ export function Club({
             const sc = 0.8 + u * 4.2;
             wm.mesh.scale.set(sc, 1, sc);
             wm.mat.opacity = (1 - u) * 0.72;
+            wm.mat.color.setHex(cur.exitColors?.[ev.id] ?? 0x6bf278);
           }
         }
       }
@@ -1186,6 +1320,7 @@ export function Club({
         _scale.set(bw * 0.95, hs, bw * 0.95);
         _m4.compose(_pos, _quat, _scale);
         crowdLeftLegs.setMatrixAt(instIdx, _m4);
+        crowdShoesL.setMatrixAt(instIdx, _m4);
 
         _offset.set(-hipOff, 0, 0).applyQuaternion(_baseQuat);
         _euler.set(legSwingR, 0, 0);
@@ -1194,6 +1329,7 @@ export function Club({
         _pos.set(a.x + _offset.x, hipY, a.z + _offset.z);
         _m4.compose(_pos, _quat, _scale);
         crowdRightLegs.setMatrixAt(instIdx, _m4);
+        crowdShoesR.setMatrixAt(instIdx, _m4);
 
         // Left & Right Arms (dance/raise drink in party, swing opposite legs when running)
         const shOff = 0.18 * bw;
@@ -1227,6 +1363,7 @@ export function Club({
         _scale.set(bw * 0.92, hs, bw * 0.92);
         _m4.compose(_pos, _quat, _scale);
         crowdLeftArms.setMatrixAt(instIdx, _m4);
+        crowdHandsL.setMatrixAt(instIdx, _m4);
 
         _offset.set(-shOff, 0, 0).applyQuaternion(_baseQuat);
         _euler.set(armPitchR, 0, armRollR);
@@ -1235,6 +1372,7 @@ export function Club({
         _pos.set(a.x + _offset.x, shoulderY, a.z + _offset.z);
         _m4.compose(_pos, _quat, _scale);
         crowdRightArms.setMatrixAt(instIdx, _m4);
+        crowdHandsR.setMatrixAt(instIdx, _m4);
 
         instIdx++;
       }
@@ -1243,6 +1381,97 @@ export function Club({
       }
       for (const m of allCrowdMeshes) {
         m.instanceMatrix.needsUpdate = true;
+      }
+
+      if (filmRigs.length) {
+        for (const m of allCrowdMeshes) m.visible = false;
+        filmRigs.forEach((rig, k) => {
+          const a = list[k + 2];
+          rig.root.visible = Boolean(a) && a.exitedAt === null;
+          if (!rig.root.visible) return;
+          const sp = Math.hypot(a.vx, a.vz);
+          rig.applyPose({
+            pose: isParty ? (a.atTable ? 'standing' : 'dancing') : sp > 0.75 ? 'running' : sp > 0.1 ? 'walking' : 'standing',
+            x: a.x, z: a.z, yaw: a.yaw + (isParty ? Math.sin(a.phase * 5) * 0.9 : 0),
+            walkDistance: isParty ? a.phase * 7 : a.walkDistance,
+            time: elapsed + (isParty ? (a.id % 4) * 0.18 : 0), showHalo: false, reducedMotion,
+          });
+          rig.root.scale.setScalar(a.heightScale);
+        });
+      }
+
+      // Halo Man
+      const hh = cur.haloHost;
+      host3d.root.visible = Boolean(hh);
+      hostGlow.intensity = hh ? 5 : 0;
+      if (hh) {
+        host3d.applyPose({ pose: hh.pose, x: hh.x, z: hh.z, yaw: hh.yaw, walkDistance: hh.walked ?? 0, time: elapsed, haloColor: HALO, showHalo: true, reducedMotion });
+        hostGlow.position.set(hh.x, 1.5, hh.z + 0.6);
+      }
+      if (haloScreens) {
+        const leading = Boolean(cur.haloLead) && !isParty;
+        const lost = (id: string) => {
+          const e = exitVisuals.find((q) => q.id === id);
+          return !e || closedSet.has(id) || smokeSet.has(e.cell);
+        };
+        for (const { mat, lane } of ledMats) {
+          if (isParty) mat.color.setHSL((0.78 + 0.12 * Math.sin(elapsed * 1.7 + (lane ? lanes.indexOf(lane) : 0))) % 1, 0.75, 0.2 + 0.1 * Math.abs(Math.sin(elapsed * 4.4)));
+          else if (lane && lost(lane.exit) && lane !== lanes[1]) mat.color.setHex(0x3a0508);
+          else mat.color.setHex(leading ? 0x02190d : 0x08090b);
+        }
+        for (const l of lanes) {
+          const gone = lost(l.exit);
+          const turned = gone && l === lanes[1]; // stage wall: he turns round when the door ahead is lost
+          const A = turned ? l.to : l.from;
+          const B = turned ? l.from : l.to;
+          const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+          l.men.forEach((m, k) => {
+            m.root.visible = leading && (!gone || turned);
+            if (!m.root.visible) return;
+            const d = elapsed * 2.5 + (k * len) / l.men.length;
+            const u = (d % len) / len;
+            m.applyPose({ pose: 'running', x: A[0] + (B[0] - A[0]) * u, y: l.y, z: A[1] + (B[1] - A[1]) * u, yaw: Math.atan2(B[0] - A[0], B[1] - A[1]), walkDistance: d, time: elapsed, showHalo: false, reducedMotion });
+            m.root.scale.setScalar(l.size);
+            // flat, like a picture on a screen
+            if (Math.abs(A[0] - B[0]) < 0.01) m.root.scale.x = 0.08; else m.root.scale.z = 0.08;
+          });
+        }
+      }
+
+      // Phones: colour = the door that phone is naming
+      const showPhones = Boolean(cur.phoneExit) && alarm;
+      phones.visible = auras.visible = phoneRings.visible = showPhones;
+      if (showPhones && cur.phoneExit) {
+        const buzz = reducedMotion ? 0 : Math.sin(elapsed * 60) * 0.02;
+        let n = 0;
+        for (const a of list) {
+          if (n >= MAXP) break;
+          const ex = a.exitedAt === null ? cur.phoneExit(a) : null;
+          if (!ex) continue;
+          _col.setHex(cur.exitColors?.[ex] ?? 0x5ef278);
+          _euler.set(0, a.yaw, 0);
+          _quat.setFromEuler(_euler);
+          _offset.set(0.2, 0, 0.05).applyQuaternion(_quat);
+          _pos.set(a.x + _offset.x + buzz, 0.8, a.z + _offset.z);
+          _scale.set(1, 1, 1);
+          _m4.compose(_pos, _quat, _scale);
+          phones.setMatrixAt(n, _m4);
+          phones.setColorAt(n, _col);
+          const pul = reducedMotion ? 1 : 1 + 0.25 * Math.sin(elapsed * 9 + a.phase);
+          _scale.set(pul, pul, 1);
+          _m4.compose(_pos, camera.quaternion, _scale);
+          auras.setMatrixAt(n, _m4);
+          auras.setColorAt(n, _col);
+          _m4.makeTranslation(a.x, 0.05, a.z);
+          phoneRings.setMatrixAt(n, _m4);
+          phoneRings.setColorAt(n, _col);
+          n++;
+        }
+        for (const m of [phones, auras, phoneRings]) {
+          m.count = n;
+          m.instanceMatrix.needsUpdate = true;
+          if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        }
       }
 
       // Closer camera framing: fills viewport cleanly at 390px and 1400px, or follows blind guest
@@ -1272,10 +1501,34 @@ export function Club({
       camera.position.copy(camPos);
       camera.lookAt(camLook);
 
+      if (cur.shot) {
+        const c = cur.shot;
+        camera.position.set(c[0], c[1], c[2]);
+        camPos.copy(camera.position);
+        camLook.set(c[3], c[4], c[5]);
+        camera.lookAt(camLook);
+        if (c[6] && camera.fov !== c[6]) {
+          camera.fov = c[6];
+          camera.updateProjectionMatrix();
+        }
+        camera.updateMatrixWorld();
+      }
+      if (cur.track && cur.onTrack) {
+        const pts: Record<number, { x: number; y: number; out: boolean }> = {};
+        for (const id of cur.track) {
+          const a = list[id];
+          if (!a) continue;
+          _pos.set(a.x, 1.75 * a.heightScale, a.z).project(camera);
+          pts[id] = { x: _pos.x * 0.5 + 0.5, y: 0.5 - _pos.y * 0.5, out: a.exitedAt !== null };
+        }
+        cur.onTrack(pts);
+      }
+
       renderer.render(scene, camera);
     };
 
     rafId = requestAnimationFrame(renderFrame);
+    (window as unknown as { __clubFrame?: () => void }).__clubFrame = () => renderFrame(performance.now());
 
     return () => {
       cancelAnimationFrame(rafId);
@@ -1287,6 +1540,9 @@ export function Club({
       dom.removeEventListener('wheel', onWheel);
       blindRig.dispose();
       staffRig.dispose();
+      host3d.dispose();
+      for (const l of lanes) for (const m of l.men) m.dispose();
+      for (const r of filmRigs) r.dispose();
       sharedTex.dispose();
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();

@@ -7,7 +7,10 @@ export type PersonPose =
   | 'walking'
   | 'listening'
   | 'rail_walk'
-  | 'window_wait';
+  | 'window_wait'
+  | 'dancing'
+  | 'running'
+  | 'waving';
 
 export interface PersonOptions {
   role: 'blind' | 'deaf' | 'staff';
@@ -533,6 +536,63 @@ export function createPerson(opts: PersonOptions): PersonRig {
       if (caneGroup) {
         caneGroup.rotation.set(0.75, 0, 0.08);
       }
+      return;
+    }
+
+    if (s.pose === 'dancing') {
+      const b = rm ? 0 : t * 4.4;
+      const v = (s.walkDistance ?? 0) % 3; // three simple dances so nobody moves in sync
+      pelvis.position.set(Math.sin(b / 2) * 0.05, 0.84 + Math.abs(Math.sin(b)) * 0.05, 0);
+      pelvis.rotation.y = Math.sin(b / 2) * 0.22;
+      spine.rotation.set(0.05, -Math.sin(b / 2) * 0.2, Math.sin(b / 2) * 0.08);
+      headGroup.rotation.set(Math.abs(Math.sin(b)) * 0.14, 0, Math.sin(b / 2) * 0.1);
+      const kn = Math.sin(b);
+      leftSide.hip.rotation.set(-0.16 - Math.max(0, kn) * 0.22, 0, 0.09);
+      leftSide.knee.rotation.x = 0.3 + Math.max(0, kn) * 0.4;
+      rightSide.hip.rotation.set(-0.16 - Math.max(0, -kn) * 0.22, 0, -0.09);
+      rightSide.knee.rotation.x = 0.3 + Math.max(0, -kn) * 0.4;
+      if (v < 1) {
+        leftSide.shoulder.rotation.set(-2.5 + Math.sin(b) * 0.22, 0, 0.3);
+        rightSide.shoulder.rotation.set(-2.5 - Math.sin(b) * 0.22, 0, -0.3);
+        leftSide.elbow.rotation.x = rightSide.elbow.rotation.x = -0.6;
+      } else if (v < 2) {
+        leftSide.shoulder.rotation.set(-0.75 + kn * 0.3, 0, 0.28);
+        rightSide.shoulder.rotation.set(-0.75 - kn * 0.3, 0, -0.28);
+        leftSide.elbow.rotation.x = rightSide.elbow.rotation.x = -1.55;
+      } else {
+        leftSide.shoulder.rotation.set(-0.3 + kn * 0.25, 0, 0.35);
+        leftSide.elbow.rotation.x = -1.1;
+        rightSide.shoulder.rotation.set(-2.6 + kn * 0.2, 0, -0.15);
+        rightSide.elbow.rotation.x = -0.35;
+      }
+      return;
+    }
+
+    if (s.pose === 'waving') {
+      pelvis.position.set(0, 0.88, 0);
+      spine.rotation.set(breath, 0, 0.03);
+      headGroup.rotation.set(0, rm ? 0 : Math.sin(t * 1.3) * 0.12, 0.05);
+      leftSide.shoulder.rotation.set(-0.25, 0, 0.22);
+      leftSide.elbow.rotation.x = -0.75 + (rm ? 0 : Math.sin(t * 2.1) * 0.25);
+      rightSide.shoulder.rotation.set(-2.3, 0, -0.5);
+      rightSide.elbow.rotation.set(-0.5, 0, rm ? 0 : Math.sin(t * 7) * 0.35);
+      return;
+    }
+
+    if (s.pose === 'running') {
+      const ph = (dist / 1.9) * Math.PI * 2;
+      const sw = Math.sin(ph);
+      pelvis.position.set(0, 0.86 + Math.abs(Math.cos(ph)) * 0.07, 0);
+      pelvis.rotation.y = sw * 0.12;
+      spine.rotation.set(0.24, -sw * 0.16, 0);
+      headGroup.rotation.x = -0.16;
+      leftSide.hip.rotation.x = -0.12 - sw * 0.85;
+      rightSide.hip.rotation.x = -0.12 + sw * 0.85;
+      leftSide.knee.rotation.x = 0.25 + Math.max(0, Math.cos(ph)) * 1.25;
+      rightSide.knee.rotation.x = 0.25 + Math.max(0, -Math.cos(ph)) * 1.25;
+      leftSide.shoulder.rotation.set(sw * 0.8, 0, 0.1);
+      rightSide.shoulder.rotation.set(-sw * 0.8, 0, -0.1);
+      leftSide.elbow.rotation.x = rightSide.elbow.rotation.x = -1.45;
       return;
     }
 
