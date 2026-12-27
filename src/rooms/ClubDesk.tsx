@@ -266,23 +266,28 @@ export function ClubDesk() {
         {/* Big screen / DJ screen + Guest tables */}
         <section className="grid gap-6 lg:grid-cols-2">
           <div className="space-y-3 rounded-xl border border-line bg-[#161c18] p-6">
-            <h2 className="font-display text-xl font-bold text-white">Big screen / DJ booth</h2>
+            <h2 className="font-display text-xl font-bold text-white">Halo on the club’s screens</h2>
             <p className="text-sm text-slate-300">
-              Stays dark and quiet during the night. In an alarm it flashes &ldquo;Music off. Fire. Walk to the green exits.&rdquo; with big arrows.
+              Open a link on each screen. It plays the show, and in an alarm the music stops and Halo runs to the clear door on that side. A wall map screen is there too.
             </p>
             <p className="text-sm text-slate-400">
               Connected screens: <strong className="text-white">{view?.screenCount ?? 0}</strong> · Guests joined:{' '}
               <strong className="text-white">{view?.guestCount ?? 0}</strong> ({view?.safeCount ?? 0} safe)
             </p>
             {session && (
-              <div className="pt-1">
+              <div className="flex flex-wrap gap-2 pt-1">
+                {[['Stage screen', 'garden', 'main'], ['Bar screen', 'terrace', 'kitchen']].map(([name, l, r]) => (
+                  <a key={name} href={`${origin}/?halo=${session.code}&left=${l}&right=${r}`} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-full bg-[#39ff88] px-5 text-sm font-semibold text-[#04230f] hover:brightness-90">
+                    {name} ↗
+                  </a>
+                ))}
                 <a
                   href={`${origin}/?screen=${session.code}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex min-h-11 items-center rounded-full bg-brand-500 px-5 text-sm font-semibold text-white hover:bg-brand-600"
                 >
-                  Open DJ / big screen ↗
+                  Wall map screen ↗
                 </a>
               </div>
             )}

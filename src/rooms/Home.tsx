@@ -5,6 +5,8 @@ import { SoundHaloLogo } from '../lib/logo';
 import { LazyTwin } from '../twin/LazyTwin';
 import { LazyClub } from '../twin/LazyClub';
 import { ClubDemo } from './ClubDemo';
+import { ClubNight } from './ClubNight';
+import { HaloDemo, HaloScreen } from './HaloScreen';
 import { ClubDesk } from './ClubDesk';
 import { ClubExit } from './ClubExit';
 import { ClubGuest } from './ClubGuest';
@@ -88,7 +90,7 @@ function StageStillFireReroute() {
 
 export function Home() {
   const [solo, setSolo] = useState(false);
-  const [heroPlace, setHeroPlace] = useState<'hotel' | 'club'>('hotel');
+  const [heroPlace, setHeroPlace] = useState<'hotel' | 'club'>('club');
   const [openingWalk, setOpeningWalk] = useState(false);
   const [walkErr, setWalkErr] = useState<string | null>(null);
 
@@ -126,7 +128,15 @@ export function Home() {
     return <ClubGuest code={clubCode} atCell={parsedAt} />;
   }
 
+  const haloCode = q.get('halo');
+  if (haloCode && /^[A-Z0-9]{8}$/i.test(haloCode)) {
+    const side = (k: string, d: string) => DEFAULT_HALL.exits.find((e) => e.id === q.get(k))?.id ?? d;
+    return <HaloScreen code={haloCode} leftExit={side('left', 'garden')} rightExit={side('right', 'main')} />;
+  }
+
+  if (q.has('halo-demo')) return <HaloDemo />;
   if (q.has('club-demo')) return <ClubDemo />;
+  if (q.has('night')) return <ClubNight />;
   if (q.has('club-desk')) return <ClubDesk />;
   if (q.has('story')) return <Story />;
   if (q.has('demo')) return <Demo />;
@@ -155,7 +165,9 @@ export function Home() {
           <span className="font-display text-lg font-bold text-slate-100">SoundHalo</span>
         </a>
         <nav aria-label="Primary" className="hidden items-center gap-6 text-sm font-medium text-slate-300 md:flex">
-          <a href="/?story" className="whitespace-nowrap hover:text-white hover:underline">Escape story</a>
+          <a href="/?night" className="whitespace-nowrap hover:text-white hover:underline">Meet Halo</a>
+          <a href="/?halo-demo" className="whitespace-nowrap hover:text-white hover:underline">Halo on a screen</a>
+          <a href="/?story" className="whitespace-nowrap hover:text-white hover:underline">Hotel story</a>
           <a href="/?demo" className="whitespace-nowrap hover:text-white hover:underline">Hotel drill</a>
           <a href="/?club-demo" className="whitespace-nowrap hover:text-white hover:underline">Club demo</a>
           <a href="/?desk" className="whitespace-nowrap hover:text-white hover:underline">Hotel desk</a>
@@ -211,6 +223,8 @@ export function Home() {
                     hall={DEFAULT_HALL}
                     smoke={[]}
                     autoplay
+                    haloScreens
+                    haloLead
                     className="h-full w-full rounded-none"
                   />
                 )}
@@ -219,24 +233,24 @@ export function Home() {
 
             <div className="order-2 px-5 pb-12 pt-5 sm:px-8 lg:order-1 lg:py-20 lg:pl-14 lg:pr-6">
               <h1 className="font-display text-4xl font-bold leading-[1.06] text-white sm:text-5xl lg:text-6xl [text-wrap:balance]">
-                In a fire, the exits talk.
+                In a fire, follow Halo.
               </h1>
               <p className="mt-5 text-base leading-relaxed text-slate-200 sm:text-lg lg:text-xl">
-                Exit signs do not help in thick smoke, in a dark club, or if you are blind. SoundHalo turns any old phone at a door into a talking exit, and tells every guest the way in the form they can use.
+                Nobody reads a phone while running. So the club’s own screens show somebody to run after. Halo runs to a clear door, calls from that side for guests who cannot see him, and turns round when smoke moves.
               </p>
               <div className="mt-7 flex flex-wrap gap-3">
                 <Button
                   className="min-h-14 px-7 text-lg"
-                  onClick={() => location.assign('/?story')}
+                  onClick={() => location.assign('/?night')}
                 >
-                  Watch the escape
+                  Meet Halo
                 </Button>
                 <Button
                   tone="quiet"
                   className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
-                  onClick={() => location.assign('/?club-demo')}
+                  onClick={() => location.assign('/?halo-demo')}
                 >
-                  See the club test
+                  Start a fire, watch him turn
                 </Button>
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
