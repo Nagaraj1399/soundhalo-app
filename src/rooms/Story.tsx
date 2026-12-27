@@ -198,7 +198,7 @@ export function Story() {
             <p
               role="status"
               aria-live="polite"
-              className="min-h-12 text-lg font-semibold leading-snug text-white sm:text-xl"
+              className="h-14 overflow-hidden text-lg font-semibold leading-snug text-white sm:h-16 sm:text-xl"
             >
               {frame.caption}
             </p>

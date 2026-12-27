@@ -389,6 +389,7 @@ export default function Twin(props: TwinProps) {
         controls.target.copy(overviewTarget);
         controls.update();
       }
+      renderer.render(scene, camera);
     };
 
     const clearRoutes = () => {

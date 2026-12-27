@@ -899,6 +899,7 @@ export function Club({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      renderer.render(scene, camera);
     });
     resizeObserver.observe(host);
 

@@ -41,6 +41,7 @@ import {
   type Zone,
 } from '../src/shared/building';
 import {
+  QUAKE_HOLD_MS,
   hazardLabel,
   hazardRoute,
   isHazard,
@@ -355,11 +356,15 @@ export function registerHotelRoutes(app: Express, opts?: HotelRouteOptions): voi
     }
   }
 
-  function startHazard(h: Hotel, hazard: Hazard, by: string, autoFallbackPlan = false): void {
+  function startHazard(h: Hotel, hazard: Hazard, by: string, autoFallbackPlan = false, demoHoldMs?: number): void {
     const now = Date.now();
     h.hazard = hazard;
     h.alarmActive = true;
-    h.hazardStartedAt = now;
+    const clampedHold =
+      h.isDemo && hazard === 'earthquake' && typeof demoHoldMs === 'number' && Number.isFinite(demoHoldMs)
+        ? Math.max(1000, Math.min(QUAKE_HOLD_MS, demoHoldMs))
+        : QUAKE_HOLD_MS;
+    h.hazardStartedAt = hazard === 'earthquake' ? now - (QUAKE_HOLD_MS - clampedHold) : now;
     h.clearedAt = null;
     h.pendingOfficial = null;
     if (hazard === 'fire' && h.smoke.size === 0) {
@@ -591,7 +596,8 @@ export function registerHotelRoutes(app: Express, opts?: HotelRouteOptions): voi
         .status(400)
         .json({ error: 'Set the tsunami safe place first (Upper floor or High ground) before sending a tsunami alert.' });
     }
-    startHazard(h, hazard, 'started by staff');
+    const holdMs = typeof req.body?.holdMs === 'number' ? req.body.holdMs : undefined;
+    startHazard(h, hazard, 'started by staff', false, holdMs);
     res.json({ ok: true, hazard: h.hazard, alarm: true });
   });
 

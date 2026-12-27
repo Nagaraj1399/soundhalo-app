@@ -270,7 +270,7 @@ export function Home() {
                   Before: one photo becomes a 3D hotel
                 </h2>
                 <p className="text-base text-slate-300">
-                  Staff snap the corridor map once, verify every room number, and publish the live floor model.
+                  Staff take one photo of the floor plan, check every room number, and press Use this floor.
                 </p>
               </div>
             </li>
@@ -292,7 +292,7 @@ export function Home() {
                   In a fire: the sound moves to the clear exits
                 </h2>
                 <p className="text-base text-slate-300">
-                  In hotels and clubs alike, blocked doors stay silent while open exits call people out in clear turns.
+                  A door with smoke stays silent. Clear doors take turns to call people out.
                 </p>
               </div>
             </li>
@@ -308,12 +308,12 @@ export function Home() {
               <p className="text-sm text-slate-400">
                 Source:{' '}
                 <a
-                  href="https://www.npr.org"
+                  href="https://www.foxnews.com/world/overnight-fire-india-nightclub-leaves-25-dead.amp"
                   target="_blank"
                   rel="noreferrer"
                   className="text-slate-300 underline hover:text-white"
                 >
-                  NPR
+                  Fox News, AP
                 </a>
               </p>
             </li>

@@ -63,6 +63,7 @@ export function Demo() {
     report: null,
   });
   const [error, setError] = useState<string | null>(null);
+  const [selectedHazard, setSelectedHazard] = useState<Hazard>('fire');
   const [playing, setPlaying] = useState(false);
   const [cameraMode, setCameraMode] = useState<'floor' | 'follow'>('floor');
   const [caption, setCaption] = useState('Choose Fire, Tsunami, or Earthquake below, press Play the drill, or click any corridor section.');
@@ -122,7 +123,11 @@ export function Demo() {
   useEffect(() => {
     if (!hotel) return;
     const es = new EventSource(`/api/hotel/${hotel.code}/stream?key=${hotel.key}`);
-    es.onmessage = (e) => setView(JSON.parse(e.data) as StaffView);
+    es.onmessage = (e) => {
+      const next = JSON.parse(e.data) as StaffView;
+      setView(next);
+      if (next.alarm) setSelectedHazard(next.hazard);
+    };
     return () => es.close();
   }, [hotel]);
 
@@ -149,6 +154,7 @@ export function Demo() {
     if (!hotel) return;
     clearTimers();
     setPlaying(false);
+    setSelectedHazard(hazard);
     setError(null);
     try {
       const r = await fetch(`/api/hotel/${hotel.code}/hazard`, {
@@ -195,12 +201,86 @@ export function Demo() {
     setError(null);
     setPlaying(true);
 
-    if (viewRef.current.smoke.length > 0) {
+    const hazard = viewRef.current.alarm ? viewRef.current.hazard : selectedHazard;
+
+    if (viewRef.current.alarm || viewRef.current.smoke.length > 0) {
       await fetch(`/api/hotel/${hotel.code}/clear`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: hotel.key }),
       });
+    }
+
+    const markRoom203Safe = () => {
+      const t203 = tokens.deaf;
+      if (t203) {
+        void fetch(`/api/hotel/${hotel.code}/safe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: t203 }),
+        });
+      }
+    };
+
+    const endDrill = () => {
+      setCaption('24 s: All clear. The drill ends and the drill report is ready below.');
+      setPlaying(false);
+      void fetch(`/api/hotel/${hotel.code}/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: hotel.key }),
+      });
+    };
+
+    if (hazard === 'tsunami') {
+      setCaption('0 s: Tsunami warning. Guests go up to floor 5. Room 210 stays at the door with Ravi.');
+      await fetch(`/api/hotel/${hotel.code}/hazard`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: hotel.key, hazard: 'tsunami' }),
+      });
+
+      timersRef.current.push(
+        window.setTimeout(() => {
+          setCaption('9 s: Smoke at stairs B. The way up changes to stairs A.');
+          void toggleSmoke('B', true);
+        }, 9000),
+      );
+
+      timersRef.current.push(
+        window.setTimeout(() => {
+          setCaption('18 s: Room 203 reaches floor 5 and presses I am safe.');
+          markRoom203Safe();
+        }, 18_000),
+      );
+
+      timersRef.current.push(window.setTimeout(endDrill, 24_000));
+      return;
+    }
+
+    if (hazard === 'earthquake') {
+      setCaption('0 s: Earthquake. Drop, cover your head, and hold on (shortened from 45 s to 9 s in this timed drill).');
+      await fetch(`/api/hotel/${hotel.code}/hazard`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: hotel.key, hazard: 'earthquake', holdMs: 9000 }),
+      });
+
+      timersRef.current.push(
+        window.setTimeout(() => {
+          setCaption('9 s: Shaking stops. Guests leave by the stairs, never the lift.');
+        }, 9000),
+      );
+
+      timersRef.current.push(
+        window.setTimeout(() => {
+          setCaption('18 s: Room 203 reaches safety and presses I am safe.');
+          markRoom203Safe();
+        }, 18_000),
+      );
+
+      timersRef.current.push(window.setTimeout(endDrill, 24_000));
+      return;
     }
 
     setCaption('0 s: Smoke starts at stairs A. Room 209 turns toward stairs B. Room 210 stays inside until a safe waiting place is marked.');
@@ -224,28 +304,11 @@ export function Demo() {
     timersRef.current.push(
       window.setTimeout(() => {
         setCaption('18 s: Room 203 reaches safety and presses I am safe.');
-        const t203 = tokens.deaf;
-        if (t203) {
-          void fetch(`/api/hotel/${hotel.code}/safe`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: t203 }),
-          });
-        }
+        markRoom203Safe();
       }, 18_000),
     );
 
-    timersRef.current.push(
-      window.setTimeout(() => {
-        setCaption('24 s: All clear. The drill ends and the drill report is ready below.');
-        setPlaying(false);
-        void fetch(`/api/hotel/${hotel.code}/clear`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key: hotel.key }),
-        });
-      }, 24_000),
-    );
+    timersRef.current.push(window.setTimeout(endDrill, 24_000));
   };
 
   const stopDrill = () => {
@@ -304,7 +367,7 @@ export function Demo() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(['fire', 'tsunami', 'earthquake'] as Hazard[]).map((hz) => {
-            const active = view.alarm && view.hazard === hz;
+            const active = view.alarm ? view.hazard === hz : selectedHazard === hz;
             return (
               <button
                 key={hz}
