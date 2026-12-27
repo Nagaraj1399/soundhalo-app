@@ -1,138 +1,122 @@
+<div align="center">
+
 # SoundHalo
 
-**In a fire, follow Halo.**
+### In a fire, follow Halo.
 
-Nobody reads a phone while running. People run to the door they came in by, and they run after other people. So SoundHalo gives them somebody to run after.
+Nobody reads a phone while running. So the club's own screens show somebody to run after.
 
-**Halo** is a running figure on the screens a club already has. When the alarm starts, the club's music stops by itself, Halo runs towards a clear door, and calls from that side for guests who cannot see him. When smoke reaches a door, he turns round on every screen at once. Phones are only helpers: they shake for deaf guests, speak for blind guests, and guide hotel guests from their own room.
+[**Open the live app**](https://soundhalo-live.ai.studio) · [**Start a fire, watch Halo turn**](https://soundhalo-live.ai.studio/?halo-demo) · [**Meet Halo in the 3D club**](https://soundhalo-live.ai.studio/?night)
 
-One system handles **three dangers** (Fire, Tsunami, and Earthquake) plus a live link to India's official **NDMA SACHET** CAP RSS alert feed, built with Goa's coastal hospitality realities in mind.
+[![tests](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Nagaraj1399/soundhalo-app/actions/workflows/ci.yml)
 
----
+<img src="docs/halo.gif" width="640" alt="3D club: smoke reaches the main door, Halo turns round on the LED wall and the crowd turns with him">
 
-## Try Halo first
+*Smoke reaches the main door and Halo turns round. Our own 3D demo with invented people.*
 
-- **Halo on a real screen (`/?halo-demo`)**: press *Start the music*, then *Start a fire*, then *Smoke at main door*. Open the opposite screen on a second laptop and both turn together.
-- **Meet Halo (`/?night`)**: the same idea explained inside the 3D club, with the crowd from the real simulation.
-- **Club desk (`/?club-desk`)**: links for each screen, talking exits and table cards.
+</div>
 
-The rule that picks Halo's direction is `src/shared/halo.ts`. A test checks every mix of open doors on every pair of doors: he never runs towards a door that is not open. If a screen loses its link for 12 seconds in an alarm, Halo withdraws and the screen says to follow the exit signs and staff.
+Built for **Goa Buildathon '27**, Open Innovation, by team **Prompt-ly & Furious**.
 
-**Not proven yet:** Halo has not run on a real club's LED wall, and we have not measured how many people follow him. In the crowd simulation that number is our assumption.
+## The problem
 
-## Five more links
+In December 2025 a nightclub fire in Arpora, Goa killed 25 people. Reports describe crowding and narrow exits.
 
-Start the server (`npm run dev`, port 3000) and open:
+In a fire, people run to the door they came in by. They do not open an app, and in trials [only 38% saw an ordinary exit sign](https://gala.gre.ac.uk/id/eprint/14393/1/14393_GALEA_Dynamic_Signage_Systems_2014.pdf). What they do is [go where other people go](https://mro.massey.ac.nz/handle/10179/72168).
 
-1. **Watch the escape (`/?story`)**: 34-second 3D hotel night fire escape with a blind guest in room 209, spreading smoke, dynamic rerouting from Stairs A to Stairs B, and directional audio.
-2. **See the club test (`/?club-demo`)**: Side-by-side 3D simulation of a smoky club hall with 60 people: plain exit signs vs. SoundHalo talking exits, adjustable compliance (`100 %`, `70 %`, `40 %`), and a 60-crowd median benchmark.
-3. **Live hotel drill (`/?demo`)**: Real server-backed hotel desk + live 3D floor + switchable guest phone (Blind, Deaf, Deafblind, Cannot use stairs). Trigger **Fire**, **Tsunami** (blue route going up + rising water), or **Earthquake** (45-second Drop, Cover, Hold on + gentle shake), or click **All clear**.
-4. **Hotel safety desk (`/?desk`)**: Open a real hotel session, upload a photo of a wall floor plan (converted by Gemini into a live editable 3D floor), set a Tsunami safe place, view live NDMA SACHET alerts for your state, and generate room QR cards.
-5. **Club control desk (`/?club-desk`)**: Open a real club session, pair old phones at each exit (`/?exit=CODE&door=...`), open the overhead venue big screen (`/?screen=CODE`), and toggle fire/smoke or blocked doors in real time.
+## The idea
 
----
+**Halo** is a running figure on the screens and speakers a club already has.
+
+1. The alarm starts. The music stops by itself.
+2. Halo runs across the screens towards a door that is clear.
+3. He calls from that side, for guests who cannot see him.
+4. Smoke reaches a door. Halo turns round on every screen at once.
+
+Phones are only helpers. They speak for blind guests and vibrate for deaf guests.
+
+## Try it in one minute
+
+Open [`/?halo-demo`](https://soundhalo-live.ai.studio/?halo-demo), then press:
+
+| Press | What happens |
+| --- | --- |
+| **Start the music** | The screen plays the club show |
+| **Start a fire** | The music stops. Halo runs to both clear doors |
+| **Smoke at main door** | Halo turns round and leads everybody to the garden door |
+| **Smoke at garden door** | No clear door is left. Halo stops: "Not this way. Follow the staff." |
+| **Open the opposite screen** | A second window or laptop turns together with the first |
+
+| Both doors clear | Smoke at the main door |
+| --- | --- |
+| <img src="docs/halo-both-doors.jpg" alt="Halo figures run left and right to two clear doors"> | <img src="docs/halo-turned.jpg" alt="All Halo figures run left to the garden door"> |
+
+More to open: [club desk](https://soundhalo-live.ai.studio/?club-desk) · [with and without, side by side](https://soundhalo-live.ai.studio/?club-demo) · [a blind guest leaves a hotel](https://soundhalo-live.ai.studio/?story) · [hotel drill](https://soundhalo-live.ai.studio/?demo)
 
 ## How it works
 
-```
-  [ NDMA SACHET RSS ]  (1 shared poll / 60s while any desk is open)
-           |
-           v
-  [ Hotel / Club Desk ] -----> [ Pure Route Engine (BFS) ]
-     (staff controls,            - Never routes through smoke
-      floor plan photo,          - Never guesses when blocked
-      smoke / hazards)           - AI NEVER chooses an exit
-           |
-           +---> [ Live 3D Twin & Big Screen ]  (SSE)
-           |
-           +---> [ Guest Phones ]  (SSE)
-           |       - Blind: spoken EN/HI + directional chime
-           |       - Deaf: large high-contrast steps + wake frame
-           |       - Deafblind: distinct tactile buzz patterns
-           |       - Cannot use stairs: safe refuge or stay + staff
-           |
-           +---> [ Club Door Phones (Talking Exits) ]  (SSE)
-                   - Open exit: loud rhythmic voice & directional beacon
-                   - Blocked or smoky exit: SILENT red screen (text only)
+```mermaid
+flowchart LR
+  A["Staff button<br>next: fire alarm"] --> B["Event server<br>Node.js, live streams"]
+  P["Floor plan photo<br>read by Gemini, checked by staff"] --> C
+  B --> C["Route engine<br>tested code, no AI"]
+  C --> D["Halo on screens"]
+  C --> E["Sound at clear doors"]
+  C --> F["Guest phones<br>speech, vibration"]
+  C --> G["Staff desk and log"]
 ```
 
-### Why blocked or smoky talking exits stay silent
+**AI prepares, tested code decides.** Gemini reads a hotel floor plan and answers questions before a fire. During a fire no AI chooses a door. Halo's direction comes from [`src/shared/halo.ts`](src/shared/halo.ts), and the routes from a search that never crosses smoke.
 
-Human-factors evacuation trials show people move toward sound in zero-visibility smoke. If a blocked or smoky exit played any voice (even "Not this way"), people in thick smoke or loud noise could walk straight toward the hazard. In SoundHalo, **only clear, open exits make sound**. Any closed or smoky exit screen switches to full red with a large cross and text-only `"Not this way"`, and immediately cancels all speech and audio.
+**It fails safe.** If a screen loses its link for 12 seconds during an alarm, Halo leaves the screen and it says to follow the exit signs and the staff. A door with smoke makes no sound, because people walk towards a voice.
 
-### AI boundaries
+## What we tested
 
-Gemini (`@google/genai`, server-side only, `store: false`, JSON schema, per-IP rate limits) is used only in non-critical preparation or assistance:
-- Reading a hotel floor plan photo into an editable layout (staff verify before applying).
-- Optional smoke camera spot-check on the desk.
-- Pre-alarm guest voice Q&A about their exits.
-- Post-drill coaching suggestions from the drill report.
-
-**AI is never called to choose an exit during an emergency.** All routing is deterministic breadth-first search (`findRoute`, `hazardRoute`, `hallRoute`), and all emergency messages use fixed English and Hindi sentences. Pictures and audio are never stored.
-
----
-
-## Code map
-
-| Path | Role |
+| Check | Result |
 | --- | --- |
-| `server.ts` | Express + Vite dev/prod server on port 3000 |
-| `server/hotel.ts` | Real-time hotel state, SSE streams, multi-hazard & official alert endpoints |
-| `server/club.ts` | Real-time club hall state, exit phone slots, SSE streams |
-| `server/official.ts` | Shared NDMA SACHET XML poller (60s, 10s timeout, 2 MB cap, whole-word state match) |
-| `server/exitMap.ts` | Gemini server helpers (floor plan import, smoke look, voice Q&A, drill coach) |
-| `src/shared/building.ts` | Pure hotel layout validation, BFS fire route engine, fixed EN/HI fire copy |
-| `src/shared/hazard.ts` | Pure Fire / Tsunami / Earthquake routing and fixed EN/HI sentences |
-| `src/shared/feel.ts` | Tactile vibration patterns and visual buzz bars for deafblind guests |
-| `src/shared/hall.ts` | Pure 10x7 club hall BFS routing, crowd exit balancing, and simulation |
-| `src/shared/walk.ts` | Pre-sleep binaural sound walk engine |
-| `src/twin/Twin.tsx` | Three.js 3D hotel (flames, smoke layer, blue upward tsunami stairs + water, quake shake) |
-| `src/twin/ClubTwin.tsx` | Three.js 3D club hall with party lighting, animated crowds, and sound rings |
-| `src/rooms/Home.tsx` | Landing page, live demos, and sourced Goa context |
-| `src/rooms/Demo.tsx` | Live drill combining 3D hotel, guest phone switcher, and safety desk |
-| `src/rooms/HotelDesk.tsx` | Staff safety desk (hazards, floor plan import, tsunami safe place, NDMA feed) |
-| `src/rooms/HotelGuest.tsx` | Guest phone (alerts, deafblind buzzes, sound walk, help now, siren check) |
-| `src/rooms/ClubDesk.tsx` | Club control desk, door pairing QR codes, and smoke toggles |
-| `src/rooms/ClubExit.tsx` | Talking exit phone (open = voice + chime; blocked/smoky = strictly silent) |
-| `src/rooms/ClubScreen.tsx` | No-scroll 1280x720 / 1920x1080 overhead big screen for clubs |
-| `src/rooms/ClubDemo.tsx` | Side-by-side club test + 60-crowd median comparison |
+| Automatic tests | 83 pass |
+| Halo's direction, every mix of open doors on every pair of doors | He never ran towards a door that was not open |
+| Hotel routes, all 12 rooms with 256 mixes of smoke | No route crossed smoke |
+| Simulated crowd of 80, median of 60 crowds | Last person out in 43.7 s without Halo, 28.0 s if 7 in 10 follow, 34.5 s if 4 in 10 follow |
 
----
+The crowd is our own simple simulation with invented people. How many people will follow Halo is an assumption. It is not a prediction and not a fire-safety test.
 
-## Tests
+## Not proven yet
 
-Run the full unit and server integration test suite:
+- In the club, staff start the alarm today. Listening for a fire alarm works on the hotel guest phone and is not joined to the club yet.
+- Halo has run on browser screens, not on a real club's LED wall.
+- Nobody has measured how many people follow him in a loud room or in smoke.
+- Blind, deaf and deafblind people have not tested it.
+- The live club demo uses one invented floor plan.
+- Clubs without screens need another way.
+- The guest page must stay open on the phone, and iPhones do not vibrate from a web page.
+
+SoundHalo works beside certified alarms, exit signs and trained staff. It replaces none of them.
+
+## Run it yourself
+
+You need Node.js 22.13 or newer.
 
 ```bash
+npm ci
+npm run dev      # http://localhost:3000
 npm test
 ```
 
-Tests cover:
-- Hotel BFS routing, custom floor layouts, non-stair guest refuges (`src/shared/building.test.ts`).
-- Fire, Tsunami (upper floor, high ground, cannot use stairs), and Earthquake 45s hold/evacuate copy in EN and HI (`src/shared/hazard.test.ts`).
-- Deafblind vibration patterns (`src/shared/feel.test.ts`), sound walk (`src/shared/walk.test.ts`).
-- Club hall BFS routing, load balancing, compliance percentage simulation, and strict silence on blocked/smoky exits (`src/shared/hall.test.ts`, `server/club.test.ts`).
-- NDMA SACHET XML parsing: malformed XML, HTML inside titles, items older than 24 hours, cancelled/test/exercise/drill filtering, whole-word state matching (`Goa` never matches `Goalpara` or `Goalundo`), and honest failure messages (`server/official.test.ts`).
-- End-to-end hotel server routes: tsunami safe place gating, official alert 60s countdown + dismiss, and siren check (`server/hotel.test.ts`).
+Everything except the Gemini features works without a key. For those, copy `.env.example` to `.env` and set `GEMINI_API_KEY`.
 
----
+## Find your way in the code
 
-## How to run
+| Path | What it does |
+| --- | --- |
+| [`src/shared/halo.ts`](src/shared/halo.ts) | Which way Halo runs on one screen |
+| [`src/rooms/HaloScreen.tsx`](src/rooms/HaloScreen.tsx) | The live screen: show, music stop, Halo, sound from one side |
+| [`src/shared/hall.ts`](src/shared/hall.ts) | Club routes, and sharing people between doors |
+| [`src/shared/crowd.ts`](src/shared/crowd.ts) | Crowd simulation |
+| [`src/shared/building.ts`](src/shared/building.ts), [`hazard.ts`](src/shared/hazard.ts) | Hotel routes for fire, tsunami and earthquake |
+| [`src/twin/`](src/twin) | 3D club and hotel (Three.js) |
+| [`server/club.ts`](server/club.ts), [`server/hotel.ts`](server/hotel.ts) | Live events and the log (SQLite) |
+| [`server/hotelAi.ts`](server/hotelAi.ts) | Floor plan reading with Gemini |
+| [`server/official.ts`](server/official.ts) | Government alerts from the NDMA SACHET feed |
 
-```bash
-npm install
-cp .env.example .env   # Optional: set GEMINI_API_KEY for AI floor plan / Q&A / coach
-npm run dev            # Runs Express + Vite on http://localhost:3000
-npm run build          # Production build
-npm test               # Run all tests
-```
-
----
-
-## What is not proven yet
-
-- **The club version is new and has only been tested in simulation.** Real-world acoustics, crowd panic, speaker placement, and background music cutoff have not been field-tested in a live venue.
-- **Browser audio and wake locks depend on the device.** iOS and Android browsers require an initial tap to unlock Web Audio/speech and may throttle background tabs or omit vibration (`navigator.vibrate` is unavailable on iOS Safari).
-- **Network dependency.** Live updates rely on hotel Wi-Fi or mobile data for Server-Sent Events; if a guest's phone drops offline, the guest screen warns that directions may be out of date.
-- **Official feed coverage.** The NDMA SACHET feed only reflects alerts published in that RSS feed. When the feed cannot be reached or lists no alert, SoundHalo never claims there is no danger and always directs users to confirm with staff.
-- **Not a certified life-safety system.** SoundHalo is a prototype companion designed to layer on top of, never replace, certified fire alarms, sprinklers, building codes, and trained emergency staff.
+**Stack:** React, TypeScript, Three.js, Web Audio, Node.js, Express, SQLite, Gemini, MediaPipe.
