@@ -37,19 +37,21 @@ Phones are only helpers. They speak for blind guests and vibrate for deaf guests
 
 ## Try it in one minute
 
-Open [`/?halo-demo`](https://soundhalo-live.ai.studio/?halo-demo), then press:
+Open [`/?halo-demo`](https://soundhalo-live.ai.studio/?halo-demo), a 3D club where you start the fire:
 
 | Press | What happens |
 | --- | --- |
-| **Start the music** | The screen plays the club show |
-| **Start a fire** | The music stops. Halo runs to both clear doors |
-| **Smoke at main door** | Halo turns round and leads everybody to the garden door |
-| **Smoke at garden door** | No clear door is left. Halo stops: "Not this way. Follow the staff." |
-| **Open the opposite screen** | A second window or laptop turns together with the first |
+| **Start the music** | 80 people dance. Halo waves from the stage |
+| **Start a fire** (or tap the floor) | The music stops. Halo runs on every wall to the clear doors, and people run after him |
+| **Smoke at the main door** | Halo turns round, and people turn with him. If you do nothing, this happens by itself after 12 seconds |
+| **Smoke at the garden door** | The other doors take over |
+| **Same fire without Halo** | The same people, the same smoke, no Halo. Compare the seconds |
 
-| Both doors clear | Smoke at the main door |
+| Follow Halo | Smoke at the main door |
 | --- | --- |
-| <img src="docs/halo-both-doors.jpg" alt="Halo figures run left and right to two clear doors"> | <img src="docs/halo-turned.jpg" alt="All Halo figures run left to the garden door"> |
+| <img src="docs/halo-both-doors.jpg" alt="3D club from above: green Halo figures run along every wall and the crowd runs to the doors"> | <img src="docs/halo-turned.jpg" alt="Smoke at the main door: Halo has turned round and people leave by other doors"> |
+
+**Put Halo on a real screen:** open [`/?halo-screen`](https://soundhalo-live.ai.studio/?halo-screen) on a TV or laptop, then **Open the opposite screen** on a second one. Both turn together, live.
 
 More to open: [club desk](https://soundhalo-live.ai.studio/?club-desk) · [with and without, side by side](https://soundhalo-live.ai.studio/?club-demo) · [a blind guest leaves a hotel](https://soundhalo-live.ai.studio/?story) · [hotel drill](https://soundhalo-live.ai.studio/?demo)
 
@@ -110,6 +112,7 @@ Everything except the Gemini features works without a key. For those, copy `.env
 | Path | What it does |
 | --- | --- |
 | [`src/shared/halo.ts`](src/shared/halo.ts) | Which way Halo runs on one screen |
+| [`src/rooms/HaloDemo.tsx`](src/rooms/HaloDemo.tsx) | The 3D club where you start the fire |
 | [`src/rooms/HaloScreen.tsx`](src/rooms/HaloScreen.tsx) | The live screen: show, music stop, Halo, sound from one side |
 | [`src/shared/hall.ts`](src/shared/hall.ts) | Club routes, and sharing people between doors |
 | [`src/shared/crowd.ts`](src/shared/crowd.ts) | Crowd simulation |
