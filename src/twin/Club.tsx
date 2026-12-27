@@ -1,3 +1,4 @@
+import { DEAD_END, GUARD, GUIDES, RIG, lightPools, lightRoutes, type LightRoute } from '../shared/lightPath';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
@@ -41,6 +42,12 @@ export interface ClubTwinProps {
   haloScreens?: boolean;
   haloLead?: boolean;
   haloHost?: { x: number; y?: number; z: number; yaw: number; pose: 'waving' | 'running' | 'standing'; walked?: number } | null;
+  /** The club's own moving lights: party beams first, then pools of light that walk along the floor to every clear door. */
+  lightGuide?: boolean;
+  /** Between songs the same lamps leave the show and rest on every door, so guests learn the ways out. */
+  showDoors?: boolean;
+  /** Motor angles of every lamp, for the light desk panel. */
+  onRig?: (rows: { id: number; x: number; z: number; on: boolean }[]) => void;
   /** Fixed film camera [x, y, z, lookX, lookY, lookZ, fov]. Overrides orbit. */
   shot?: number[];
   /** Screen positions (0..1) of these agents' heads, reported after each frame. */
@@ -226,6 +233,9 @@ export function Club({
   haloScreens = false,
   haloLead = false,
   haloHost = null,
+  lightGuide = false,
+  showDoors = false,
+  onRig,
   shot,
   track,
   onTrack,
@@ -235,8 +245,8 @@ export function Club({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglOk, setWebglOk] = useState(true);
 
-  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack });
-  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack };
+  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig });
+  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick, exitColors, phoneExit, haloLead, haloHost, shot, track, onTrack, showDoors, onRig };
 
   useEffect(() => {
     if (!hasWebGLSupport()) {
@@ -515,6 +525,82 @@ export function Club({
       beamGroup.add(pivot);
       beamCones.push({ pivot, mat: bMat, phase: i * 1.65 });
     }
+
+    // The moving-light rig: every lamp throws one beam and one pool, in the show and in a fire
+    const rig: { body: THREE.Group; beam: THREE.Mesh; beamMat: THREE.MeshBasicMaterial; pool: THREE.Mesh; poolMat: THREE.MeshBasicMaterial; ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial }[] = [];
+    if (lightGuide) {
+      const trussGeo = trackGeo(new THREE.BoxGeometry(17.5, 0.1, 0.1));
+      for (const z of [...new Set(RIG.map((f) => f.z))]) {
+        if (z > 3) continue; // the front truss would hide the room from the camera
+        const truss = new THREE.Mesh(trussGeo, darkMetalMat);
+        truss.position.set(0, RIG[0].y + 0.2, z);
+        scene.add(truss);
+      }
+      // Beam: 1 m long cone, stretched to the floor every frame, fading downwards
+      const coneGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.62, 1, 20, 1, true));
+      coneGeo.translate(0, -0.5, 0);
+      const count = coneGeo.attributes.position.count;
+      const shade = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) shade.fill(coneGeo.attributes.position.getY(i) > -0.5 ? 1 : 0.12, i * 3, i * 3 + 3);
+      coneGeo.setAttribute('color', new THREE.BufferAttribute(shade, 3));
+      const pcv = document.createElement('canvas');
+      pcv.width = pcv.height = 128;
+      const pc = pcv.getContext('2d')!;
+      const pg = pc.createRadialGradient(64, 64, 0, 64, 64, 64);
+      pg.addColorStop(0, 'rgba(255,255,255,1)');
+      pg.addColorStop(0.55, 'rgba(255,255,255,0.78)');
+      pg.addColorStop(1, 'rgba(255,255,255,0)');
+      pc.fillStyle = pg;
+      pc.fillRect(0, 0, 128, 128);
+      const poolTex = trackTex(new THREE.CanvasTexture(pcv));
+      const poolGeo = trackGeo(new THREE.PlaneGeometry(2.7, 2.7));
+      poolGeo.rotateX(-Math.PI / 2);
+      const ringGeo = trackGeo(new THREE.RingGeometry(0.78, 0.9, 40));
+      ringGeo.rotateX(-Math.PI / 2);
+      const lampGeo = trackGeo(new THREE.CylinderGeometry(0.12, 0.16, 0.3, 12));
+      const add = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } as const;
+      for (const f of RIG) {
+        const body = new THREE.Group();
+        body.position.set(f.x, f.y, f.z);
+        const lamp = new THREE.Mesh(lampGeo, darkMetalMat);
+        lamp.visible = f.z < 3;
+        const beamMat2 = trackMat(new THREE.MeshBasicMaterial({ ...add, vertexColors: true, side: THREE.DoubleSide }));
+        const beam = new THREE.Mesh(coneGeo, beamMat2);
+        body.add(lamp, beam);
+        const poolMat = trackMat(new THREE.MeshBasicMaterial({ ...add, map: poolTex, toneMapped: false }));
+        const pool = new THREE.Mesh(poolGeo, poolMat);
+        pool.position.y = 0.06;
+        const ringMat2 = trackMat(new THREE.MeshBasicMaterial({ ...add, toneMapped: false }));
+        const ring = new THREE.Mesh(ringGeo, ringMat2);
+        ring.position.y = 0.07;
+        scene.add(body, pool, ring);
+        rig.push({ body, beam, beamMat: beamMat2, pool, poolMat, ring, ringMat: ringMat2 });
+      }
+    }
+    const DOWN = new THREE.Vector3(0, -1, 0);
+    const shine = (i: number, x: number, z: number, color: number, level: number, guide: boolean) => {
+      const r = rig[i];
+      const f = RIG[i];
+      _offset.set(x - f.x, -f.y, z - f.z);
+      const len = _offset.length();
+      r.body.quaternion.setFromUnitVectors(DOWN, _offset.normalize());
+      r.beam.scale.set(1.25, len, 1.25);
+      r.beam.visible = r.pool.visible = level > 0.01;
+      r.ring.visible = guide && level > 0.01;
+      r.beamMat.color.setHex(color);
+      r.beamMat.opacity = (guide ? 0.3 : 0.26) * level * (f.z > 3 ? 0.35 : 1);
+      r.poolMat.color.setHex(color);
+      r.poolMat.opacity = (guide ? 0.95 : 0.5) * level;
+      r.ringMat.color.setHex(color === 0xff2a1f ? 0xffc9c2 : 0xd9ffe6);
+      r.ringMat.opacity = 0.85 * level;
+      r.pool.position.x = r.ring.position.x = x;
+      r.pool.position.z = r.ring.position.z = z;
+      spots[i] = { id: f.id, x, z, on: level > 0.01 };
+    };
+    const spots: { id: number; x: number; z: number; on: boolean }[] = [];
+    let spotsAt = 0;
+    let routeKey = '';
+    let routes: LightRoute[] = [];
 
     // --- Long Bar (South, cols 2..6, row 6 => 10 m x 2 m) ---
     const barCenterX = -1.0;
@@ -948,7 +1034,7 @@ export function Club({
       addLed(-halfW + 0.02, 1.2, 3.05, 4.1, 1.9, Math.PI / 2, lanes[3]);
       addLed(halfW - 0.02, 1.2, -2.95, 4.0, 1.9, -Math.PI / 2, lanes[4]);
       addLed(halfW - 0.02, 1.2, 3.9, 5.5, 1.9, -Math.PI / 2, lanes[5]);
-      for (const l of lanes) for (let k = 0; k < 2; k++) l.men.push(makeHalo(false));
+      if (!lightGuide) for (const l of lanes) for (let k = 0; k < 2; k++) l.men.push(makeHalo(false));
     }
 
     // The same jointed people as the main characters, instead of the light instanced crowd
@@ -1129,14 +1215,14 @@ export function Club({
 
         for (let i = 0; i < beamCones.length; i++) {
           const b = beamCones[i];
-          b.pivot.visible = true;
+          b.pivot.visible = !lightGuide;
           if (!reducedMotion) {
             b.pivot.rotation.z = Math.sin(elapsed * 1.2 + b.phase) * 0.62;
             b.pivot.rotation.x = 0.56 + Math.cos(elapsed * 0.95 + b.phase) * 0.22;
           }
         }
         for (const p of partyPools) {
-          p.mesh.visible = true;
+          p.mesh.visible = !lightGuide;
           if (!reducedMotion) {
             p.mesh.position.x = Math.sin(elapsed * 1.05 + p.phase) * 4.4;
             p.mesh.position.z = -1.0 + Math.cos(elapsed * 0.85 + p.phase) * 2.6;
@@ -1153,6 +1239,50 @@ export function Club({
         partyLightB.intensity = 0;
         for (const b of beamCones) b.pivot.visible = false;
         for (const p of partyPools) p.mesh.visible = false;
+      }
+
+      if (lightGuide) {
+        const guiding = !isParty && Boolean(cur.haloLead);
+        const key = guiding ? `${activeSmoke.join()}|${[...closedSet].join()}` : '';
+        if (key !== routeKey) {
+          routeKey = key;
+          routes = guiding ? lightRoutes(activeSmoke, [...closedSet], cur.hall) : [];
+        }
+        if (cur.showDoors) {
+          hemi.intensity = 0.8;
+          keyLight.intensity = 0.7;
+          partyLightA.intensity = partyLightB.intensity = 0;
+          RIG.forEach((f, i) => {
+            const near = [...exitVisuals].sort((a, b) => Math.hypot(a.point.x - f.x, a.point.z - f.z) - Math.hypot(b.point.x - f.x, b.point.z - f.z));
+            const door = near[0];
+            const nth = RIG.slice(0, i).filter((g) => [...exitVisuals].sort((a, b) => Math.hypot(a.point.x - g.x, a.point.z - g.z) - Math.hypot(b.point.x - g.x, b.point.z - g.z))[0] === door).length;
+            const inward = 1 + nth * 1.7;
+            const len = Math.hypot(door.point.x, door.point.z);
+            const k = Math.max(0, 1 - inward / len);
+            shine(i, door.point.x * k, door.point.z * k, 0xb99a62, 0.8, true);
+          });
+        } else if (isParty) {
+          const colors = [0xc084fc, 0x38bdf8, 0xf472b6, 0xfbbf24];
+          const t = reducedMotion ? 0.4 : elapsed;
+          RIG.forEach((f, i) => shine(i, f.x * 0.62 + Math.sin(t * 1.3 + i * 1.9) * 2.6, f.z * 0.55 - 0.6 + Math.cos(t * 1.05 + i * 1.3) * 2.2, colors[(i + Math.floor(t * 0.5)) % 4], 1, false));
+        } else {
+          // Bright enough to walk, but the path is the brightest thing in the room
+          hemi.intensity = 1.15;
+          keyLight.intensity = 1.05;
+          roomEmergencyLight.intensity = 2.2;
+          danceMat.emissiveIntensity = 0.04;
+          const pools = lightPools(routes, reducedMotion ? 1.5 : elapsed, GUIDES);
+          RIG.forEach((f, i) => {
+            const p = pools.find((q) => q.fixture.id === f.id);
+            if (guiding && f.id === GUARD.id) shine(i, DEAD_END.x, DEAD_END.z, 0xff2a1f, 1, true);
+            else if (p) shine(i, p.at.x, p.at.z, 0x2dff84, p.level, true);
+            else shine(i, f.x, f.z, 0, 0, false);
+          });
+        }
+        if (cur.onRig && elapsed - spotsAt > 0.1) {
+          spotsAt = elapsed;
+          cur.onRig([...spots]);
+        }
       }
 
       // Update Exit signs & optional SoundHalo talking-exit waves
@@ -1416,7 +1546,7 @@ export function Club({
           if (!rig.root.visible) return;
           const sp = Math.hypot(a.vx, a.vz);
           rig.applyPose({
-            pose: isParty ? (a.atTable ? 'standing' : 'dancing') : sp > 0.75 ? 'running' : sp > 0.1 ? 'walking' : 'standing',
+            pose: isParty ? (a.atTable || cur.showDoors ? 'standing' : 'dancing') : sp > 0.75 ? 'running' : sp > 0.1 ? 'walking' : 'standing',
             x: a.x, z: a.z, yaw: a.yaw + (isParty ? Math.sin(a.phase * 5) * 0.9 : 0),
             walkDistance: isParty ? a.phase * 7 : a.walkDistance,
             time: elapsed + (isParty ? (a.id % 4) * 0.18 : 0), showHalo: false, reducedMotion,
@@ -1444,10 +1574,10 @@ export function Club({
           (l === lanes[0] && lost(l.exit) && !lost(lanes[1].exit)) || (l === lanes[1] && lost(l.exit) && !lost(lanes[0].exit));
         for (const { mat, lane } of ledMats) {
           if (isParty) mat.color.setHSL((0.78 + 0.12 * Math.sin(elapsed * 1.7 + (lane ? lanes.indexOf(lane) : 0))) % 1, 0.75, 0.2 + 0.1 * Math.abs(Math.sin(elapsed * 4.4)));
-          else if (lane && lost(lane.exit) && !turns(lane)) mat.color.setHex(0x3a0508);
-          else mat.color.setHex(leading ? 0x02190d : 0x08090b);
+          else if (lane && lost(lane.exit) && !turns(lane) && !lightGuide) mat.color.setHex(0x3a0508);
+          else mat.color.setHex(leading && !lightGuide ? 0x02190d : 0x08090b);
         }
-        for (const l of lanes) {
+        if (!lightGuide) for (const l of lanes) {
           const gone = lost(l.exit);
           const turned = turns(l);
           const A = turned ? l.to : l.from;
