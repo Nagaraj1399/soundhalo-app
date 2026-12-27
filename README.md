@@ -62,7 +62,7 @@ Only the Gemini steps need the internet. Without them, a person draws the plan a
 
 **3. All night: what if a fire starts now?** Tonight's crowd and tonight's blocked doors go into the same model. 240 fires burn in a fraction of a second, and the manager hears one sentence.
 
-**4. In a real fire, the AI stays on in every door.** Cameras go blind in a power cut and Gemini needs a network. A battery box at each door needs neither. Somebody shouts "this door is locked" in English, Hindi or Tamil. The AI in the box understands, the door turns red, and it sends people to the next one.
+**4. In a real fire, the AI stays on in every door.** Cameras go blind in a power cut and Gemini needs a network. A battery box at each door needs neither. Somebody shouts "this door is locked" in English, Hindi or Tamil. The AI in the box understands, its light turns red, and it sends people to the next one.
 
 <img src="docs/dark.jpg" width="820" alt="3D club with the power gone. Smoke is at the main door, its box is red, and people turn to the next green door">
 
@@ -77,7 +77,7 @@ Only the Gemini steps need the internet. Without them, a person draws the plan a
 | No power | A language AI in each box understands shouts | In the app with Gemini Nano inside Chrome. Planned box: [Gemma 4 on a Raspberry Pi 5](https://developers.googleblog.com/en/mastering-edge-ai-on-raspberry-pi-with-litert-and-gemma/) |
 | Battery low | Our own 32 KB net, and YAMNet for smoke alarms | In the app |
 
-**One limit on every AI: it can close a door, it can never open one.** Only sensors turn a door green. [`mind.test.ts`](src/shared/mind.test.ts) checks this in every possible case.
+**One limit on every AI: it can turn a door's light red, it can never turn it green.** Only sensors do that. Nothing in SoundHalo locks or unlocks a door. [`mind.test.ts`](src/shared/mind.test.ts) checks this in every possible case.
 
 | AI | Where it lives |
 | --- | --- |
