@@ -16,7 +16,9 @@ Nobody reads a phone while running. So the club's own screens show somebody to r
 
 </div>
 
-Built for **Goa Buildathon '27**, Open Innovation, by team **Prompt-ly & Furious**.
+By team **Prompt-ly & Furious**, for our Goa Buildathon '27 idea (Open Innovation).
+
+> **This is our test build, made before the event to check the idea.** The event asks for code written during its 36 hours, so in Goa we will write the app fresh in a new repository.
 
 ## The problem
 
