@@ -40,7 +40,7 @@ export interface ClubTwinProps {
   /** Halo Man: `lead` runs him along the club's own screens to clear doors; `host` stands him on the floor as presenter. */
   haloScreens?: boolean;
   haloLead?: boolean;
-  haloHost?: { x: number; z: number; yaw: number; pose: 'waving' | 'running' | 'standing'; walked?: number } | null;
+  haloHost?: { x: number; y?: number; z: number; yaw: number; pose: 'waving' | 'running' | 'standing'; walked?: number } | null;
   /** Fixed film camera [x, y, z, lookX, lookY, lookZ, fov]. Overrides orbit. */
   shot?: number[];
   /** Screen positions (0..1) of these agents' heads, reported after each frame. */
@@ -48,6 +48,8 @@ export interface ClubTwinProps {
   onTrack?: (pts: Record<number, { x: number; y: number; out: boolean }>) => void;
   /** Draw every guest even on a software renderer (used when filming). */
   fullCrowd?: boolean;
+  /** Jointed people on a computer with a graphics chip. Falls back to the light crowd when frames get slow. */
+  niceCrowd?: boolean;
 }
 
 const FLAME_VERT = /* glsl */ `
@@ -228,6 +230,7 @@ export function Club({
   track,
   onTrack,
   fullCrowd = false,
+  niceCrowd = false,
 }: ClubTwinProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglOk, setWebglOk] = useState(true);
@@ -943,9 +946,11 @@ export function Club({
       for (const l of lanes) for (let k = 0; k < 2; k++) l.men.push(makeHalo(false));
     }
 
-    // Filming only: the same jointed people as the main characters, instead of the light instanced crowd
+    // The same jointed people as the main characters, instead of the light instanced crowd
     const filmRigs: PersonRig[] = [];
-    if (fullCrowd) {
+    let rigsOn = fullCrowd || (niceCrowd && !isSoftware && window.matchMedia('(pointer: fine)').matches);
+    let slowMs = 16;
+    if (rigsOn) {
       const shirts = [0x31485f, 0x7d3040, 0xd9d2c4, 0x2f5d50, 0xb9853a, 0x23252b, 0x5a4a78, 0xa3543c, 0x8fa7b8, 0x6b2f55];
       const pants = [0x1d2430, 0x2b2b30, 0x3b3f4a, 0x4a3b30, 0x15171b];
       for (let i = 2; i < 80; i++) {
@@ -1044,6 +1049,8 @@ export function Club({
     let elapsed = 0;
     const camPos = new THREE.Vector3(0, 14, 15);
     const camLook = new THREE.Vector3(0, 0.3, 0);
+    camera.position.copy(camPos); // the first resize draws before the first frame
+    camera.lookAt(camLook);
     const wantPos = new THREE.Vector3();
     const wantLook = new THREE.Vector3();
 
@@ -1070,6 +1077,14 @@ export function Club({
         return;
       }
       const dt = Math.min(0.08, Math.max(0.001, (nowMs - prevMs) / 1000));
+      if (rigsOn && !fullCrowd && elapsed > 1.5) {
+        slowMs += (Math.min(200, nowMs - prevMs) - slowMs) * 0.05;
+        if (slowMs > 48) { // under about 20 frames a second: use the light crowd
+          rigsOn = false;
+          for (const rig of filmRigs) rig.root.visible = false;
+          for (const m of allCrowdMeshes) m.visible = true;
+        }
+      }
       prevMs = nowMs;
       elapsed = filmT ?? elapsed + dt;
 
@@ -1383,7 +1398,7 @@ export function Club({
         m.instanceMatrix.needsUpdate = true;
       }
 
-      if (filmRigs.length) {
+      if (rigsOn) {
         for (const m of allCrowdMeshes) m.visible = false;
         filmRigs.forEach((rig, k) => {
           const a = list[k + 2];
@@ -1405,8 +1420,8 @@ export function Club({
       host3d.root.visible = Boolean(hh);
       hostGlow.intensity = hh ? 5 : 0;
       if (hh) {
-        host3d.applyPose({ pose: hh.pose, x: hh.x, z: hh.z, yaw: hh.yaw, walkDistance: hh.walked ?? 0, time: elapsed, haloColor: HALO, showHalo: true, reducedMotion });
-        hostGlow.position.set(hh.x, 1.5, hh.z + 0.6);
+        host3d.applyPose({ pose: hh.pose, x: hh.x, y: hh.y ?? 0, z: hh.z, yaw: hh.yaw, walkDistance: hh.walked ?? 0, time: elapsed, haloColor: HALO, showHalo: true, reducedMotion });
+        hostGlow.position.set(hh.x, 1.5 + (hh.y ?? 0), hh.z + 0.6);
       }
       if (haloScreens) {
         const leading = Boolean(cur.haloLead) && !isParty;
@@ -1414,14 +1429,17 @@ export function Club({
           const e = exitVisuals.find((q) => q.id === id);
           return !e || closedSet.has(id) || smokeSet.has(e.cell);
         };
+        // Stage wall has two halves: when the door ahead of one half is lost, Halo turns round to the other door
+        const turns = (l: Lane) =>
+          (l === lanes[0] && lost(l.exit) && !lost(lanes[1].exit)) || (l === lanes[1] && lost(l.exit) && !lost(lanes[0].exit));
         for (const { mat, lane } of ledMats) {
           if (isParty) mat.color.setHSL((0.78 + 0.12 * Math.sin(elapsed * 1.7 + (lane ? lanes.indexOf(lane) : 0))) % 1, 0.75, 0.2 + 0.1 * Math.abs(Math.sin(elapsed * 4.4)));
-          else if (lane && lost(lane.exit) && lane !== lanes[1]) mat.color.setHex(0x3a0508);
+          else if (lane && lost(lane.exit) && !turns(lane)) mat.color.setHex(0x3a0508);
           else mat.color.setHex(leading ? 0x02190d : 0x08090b);
         }
         for (const l of lanes) {
           const gone = lost(l.exit);
-          const turned = gone && l === lanes[1]; // stage wall: he turns round when the door ahead is lost
+          const turned = turns(l);
           const A = turned ? l.to : l.from;
           const B = turned ? l.from : l.to;
           const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
@@ -1479,7 +1497,7 @@ export function Club({
         wantLook.set(blindAgent.x, 0.95, blindAgent.z);
         wantPos.set(blindAgent.x + 2.2, 4.4, blindAgent.z + 4.8);
       } else {
-        const aspect = Math.max(0.55, camera.aspect);
+        const aspect = Math.max(0.42, camera.aspect);
         const vFovRad = (camera.fov * Math.PI) / 180;
         const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * aspect);
         const needForW = (hallW * 0.53) / Math.tan(hFovRad / 2);
