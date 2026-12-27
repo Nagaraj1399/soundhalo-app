@@ -139,19 +139,22 @@ export function Burn() {
     const ctx = wall.current!.getContext('2d')!;
     ctx.clearRect(0, 0, wall.current!.width, wall.current!.height);
     const g = hunt(base, BUDGET, SEED);
+    const began = performance.now();
     let raf = 0;
     const step = () => {
       const t0 = performance.now();
-      for (let k = 0; k < 2 && performance.now() - t0 < 14; k++) {
+      // About eight seconds on any computer: slow ones do more fires in each frame
+      while (tried.current.length < (t0 - began) * 0.125 && performance.now() - t0 < 45) {
         const n = g.next();
-        if (n.done) { finish(); return; }
+        if (n.done) break;
         const i = tried.current.push(n.value) - 1;
         drawTile(ctx, i, per, s, n.value.fire, n.value.result.caught, smokeOrder(n.value.fire, base));
       }
       const T = tried.current;
       setCount(T.length);
       setHits({ random: T.slice(0, FIRST).filter((x) => x.result.caught >= DEADLY).length, ai: T.slice(FIRST).filter((x) => x.result.caught >= DEADLY).length });
-      raf = requestAnimationFrame(step);
+      if (T.length >= BUDGET) finish();
+      else raf = requestAnimationFrame(step);
     };
     const finish = () => {
       const T = tried.current;
