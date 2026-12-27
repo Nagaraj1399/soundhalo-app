@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { ClubScreenView } from '../../server/club';
 import { DEFAULT_HALL, cellIndex } from '../shared/hall';
 import { haloPlan, type HaloPlan } from '../shared/halo';
+import { VOICE, type VoiceLine } from './haloVoice';
 
+const HaloStage = lazy(() => import('../twin/HaloStage'));
 const GREEN = '#39ff88';
 
 /** Sound for one screen: the club's own music, which this page can stop by itself, and Halo's call from the clear side. */
-class HaloSound {
+export class HaloSound {
   ctx = new AudioContext();
   music = this.ctx.createGain();
   noise: AudioBuffer;
@@ -89,20 +91,28 @@ class HaloSound {
     }
   }
 
+  private line: AudioBufferSourceNode | null = null;
+  private lineNo = 0;
+  /** One of Halo's recorded lines, from the middle or from one side. Resolves when it has been said. */
+  async say(id: VoiceLine, side: 'left' | 'right' | null = null) {
+    const no = ++this.lineNo;
+    try { this.line?.stop(); } catch { /* already over */ }
+    const raw = Uint8Array.from(atob(VOICE[id]), (c) => c.charCodeAt(0));
+    const buf = await this.ctx.decodeAudioData(raw.buffer);
+    if (no !== this.lineNo) return;
+    const src = this.ctx.createBufferSource();
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = side === 'left' ? -0.8 : side === 'right' ? 0.8 : 0;
+    src.buffer = buf;
+    src.connect(pan).connect(this.ctx.destination);
+    src.start();
+    this.line = src;
+    await new Promise<void>((done) => { src.onended = () => done(); });
+  }
+
   close() {
     window.clearInterval(this.timer);
     void this.ctx.close();
-  }
-}
-
-function speak(text: string) {
-  try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-US';
-    speechSynthesis.speak(u);
-  } catch {
-    // no voice on this device: Halo still runs and the burst still plays
   }
 }
 
@@ -165,8 +175,10 @@ export function HaloScreen({ code, leftExit, rightExit, deskKey }: { code: strin
   const [missing, setMissing] = useState(false);
   const planRef = useRef(plan);
   planRef.current = plan;
+  const [solid, setSolid] = useState(false);
   const sound = useRef<HaloSound | null>(null);
   const heard = useRef(performance.now());
+  const lastWay = useRef<string | null>(null);
   const hall = view?.hall ?? DEFAULT_HALL;
   const door = (id: string) => hall.exits.find((e) => e.id === id)?.name ?? id;
 
@@ -204,21 +216,24 @@ export function HaloScreen({ code, leftExit, rightExit, deskKey }: { code: strin
     const s = sound.current;
     if (!started || !s) return;
     s.setMusic(plan.mode === 'show');
-    if (plan.mode === 'show') { window.speechSynthesis?.cancel(); return; }
-    if (plan.mode !== 'run') { speak('Wait. Follow the staff and the exit signs.'); return; }
-    speak('Fire. Follow Halo.');
+    if (plan.mode === 'show') { lastWay.current = null; return; }
+    if (plan.mode !== 'run') { void s.say('none'); return; }
+    const turned = lastWay.current !== null && lastWay.current !== plan.directions.join();
+    lastWay.current = plan.directions.join();
+    void s.say(turned && plan.directions.length === 1 ? 'turn' : 'fire', plan.directions.length === 1 ? plan.directions[0] : null);
     let turn = 0;
     const call = () => s.call(plan.directions[turn++ % plan.directions.length]);
-    const first = window.setTimeout(call, 1700);
+    const first = window.setTimeout(call, 2700);
     const id = window.setInterval(call, 2400);
     return () => { window.clearTimeout(first); window.clearInterval(id); };
   }, [plan, started]);
 
   useEffect(() => () => sound.current?.close(), []);
 
+  // Flat drawing: only until the 3D figure is up, or for good on a screen without 3D graphics
   useEffect(() => {
     const cv = canvasRef.current;
-    if (!cv) return;
+    if (!cv || solid) return;
     const c = cv.getContext('2d')!;
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let raf = 0;
@@ -279,7 +294,7 @@ export function HaloScreen({ code, leftExit, rightExit, deskKey }: { code: strin
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [solid]);
 
   const start = () => {
     sound.current ??= new HaloSound();
@@ -300,6 +315,9 @@ export function HaloScreen({ code, leftExit, rightExit, deskKey }: { code: strin
     <main className="fixed inset-0 flex flex-col overflow-hidden bg-black text-white">
       <div className="relative min-h-0 flex-1">
         <canvas ref={canvasRef} className="block h-full w-full" />
+        <Suspense fallback={null}>
+          <HaloStage plan={plan} onReady={setSolid} />
+        </Suspense>
         <p role="status" className="sr-only">
           {plan.mode === 'show' ? 'Club show' : plan.mode === 'run' ? `Fire. Follow Halo to the ${plan.directions.map((d) => door(d === 'left' ? leftExit : rightExit)).join(' or the ')}` : 'Fire. Follow the staff and the exit signs.'}
         </p>
@@ -351,8 +369,8 @@ export function HaloScreen({ code, leftExit, rightExit, deskKey }: { code: strin
   );
 }
 
-/** Opens a fresh club and shows one Halo screen with test buttons, so anyone can try it in one click. */
-export function HaloDemo() {
+/** Opens a fresh club and turns this computer or TV into one of its Halo screens, with test buttons. */
+export function HaloScreenDemo() {
   const [club, setClub] = useState<{ code: string; key: string } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {

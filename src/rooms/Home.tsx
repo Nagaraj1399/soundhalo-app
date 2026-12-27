@@ -6,7 +6,8 @@ import { LazyTwin } from '../twin/LazyTwin';
 import { LazyClub } from '../twin/LazyClub';
 import { ClubDemo } from './ClubDemo';
 import { ClubNight } from './ClubNight';
-import { HaloDemo, HaloScreen } from './HaloScreen';
+import { HaloScreen, HaloScreenDemo } from './HaloScreen';
+import { HaloDemo } from './HaloDemo';
 import { ClubDesk } from './ClubDesk';
 import { ClubExit } from './ClubExit';
 import { ClubGuest } from './ClubGuest';
@@ -135,6 +136,7 @@ export function Home() {
   }
 
   if (q.has('halo-demo')) return <HaloDemo />;
+  if (q.has('halo-screen')) return <HaloScreenDemo />;
   if (q.has('club-demo')) return <ClubDemo />;
   if (q.has('night')) return <ClubNight />;
   if (q.has('club-desk')) return <ClubDesk />;
@@ -166,7 +168,7 @@ export function Home() {
         </a>
         <nav aria-label="Primary" className="hidden items-center gap-6 text-sm font-medium text-slate-300 md:flex">
           <a href="/?night" className="whitespace-nowrap hover:text-white hover:underline">Meet Halo</a>
-          <a href="/?halo-demo" className="whitespace-nowrap hover:text-white hover:underline">Halo on a screen</a>
+          <a href="/?halo-demo" className="whitespace-nowrap hover:text-white hover:underline">Start a fire</a>
           <a href="/?story" className="whitespace-nowrap hover:text-white hover:underline">Hotel story</a>
           <a href="/?demo" className="whitespace-nowrap hover:text-white hover:underline">Hotel drill</a>
           <a href="/?club-demo" className="whitespace-nowrap hover:text-white hover:underline">Club demo</a>
