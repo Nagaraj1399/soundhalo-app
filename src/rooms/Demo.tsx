@@ -4,6 +4,7 @@ import {
   findRoute,
   isRoom,
   zoneName,
+  type GuestMode,
   type StaffView,
   type Zone,
 } from '../shared/building';
@@ -12,11 +13,39 @@ import { LazyTwin } from '../twin/LazyTwin';
 import { HotelDesk, type Hotel } from './HotelDesk';
 import { Button } from './ui';
 
-/** Live drill stage: large 3D hotel, blind guest phone beside it, desk below, plus timed real server script. */
+type DemoPersonaId = 'blind' | 'deaf' | 'deafblind' | 'nostairs';
+
+interface DemoPersona {
+  id: DemoPersonaId;
+  label: string;
+  caption: string;
+  room: string;
+  mode: GuestMode;
+  noStairs: boolean;
+}
+
+const PERSONAS: DemoPersona[] = [
+  { id: 'blind', label: 'Blind guest', caption: 'Blind guest, room 209', room: '209', mode: 'hear', noStairs: false },
+  { id: 'deaf', label: 'Deaf guest', caption: 'Deaf guest, room 203', room: '203', mode: 'see', noStairs: false },
+  { id: 'deafblind', label: 'Deafblind guest', caption: 'Deafblind guest, room 208 (buzz pattern bars)', room: '208', mode: 'feel', noStairs: false },
+  { id: 'nostairs', label: 'Cannot use stairs', caption: 'Cannot use stairs, room 210', room: '210', mode: 'see', noStairs: true },
+];
+
+/** Live drill stage: large 3D hotel, guest phone switcher beside it, desk below, plus timed real server script. */
 export function Demo() {
   const [hotel, setHotel] = useState<Hotel | null>(null);
-  const [room203Token, setRoom203Token] = useState<string | null>(null);
-  const [view, setView] = useState<StaffView>({ layout: DEFAULT_LAYOUT, smoke: [], duty: [], guests: [], log: [], report: null });
+  const [tokens, setTokens] = useState<Partial<Record<DemoPersonaId, string>>>({});
+  const [activePersona, setActivePersona] = useState<DemoPersonaId>('blind');
+  const [view, setView] = useState<StaffView>({
+    layout: DEFAULT_LAYOUT,
+    smoke: [],
+    duty: [],
+    refuges: [],
+    helpRequests: [],
+    guests: [],
+    log: [],
+    report: null,
+  });
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [cameraMode, setCameraMode] = useState<'floor' | 'follow'>('floor');
@@ -36,16 +65,29 @@ export function Demo() {
       const r = await fetch('/api/hotel', { method: 'POST' });
       if (!r.ok) throw new Error();
       const h = (await r.json()) as Hotel;
-      // Join deaf guest in room 203 so the 18 s server action ("I am safe") runs for a real guest.
-      const j = await fetch(`/api/hotel/${h.code}/join`, {
+
+      // Seed helpers on duty so real staff assignment works immediately in the drill
+      await fetch(`/api/hotel/${h.code}/duty`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: '203', mode: 'see' }),
+        body: JSON.stringify({ key: h.key, names: 'Ravi, Meera' }),
       });
-      if (j.ok) {
-        const jb = (await j.json()) as { token?: string };
-        setRoom203Token(jb.token ?? null);
+
+      // Join all 4 real guests on the server (no duplicate joins when switching the phone!)
+      const nextTokens: Partial<Record<DemoPersonaId, string>> = {};
+      for (const p of PERSONAS) {
+        const j = await fetch(`/api/hotel/${h.code}/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ room: p.room, mode: p.mode, noStairs: p.noStairs }),
+        });
+        if (j.ok) {
+          const jb = (await j.json()) as { token?: string };
+          if (jb.token) nextTokens[p.id] = jb.token;
+        }
       }
+
+      setTokens(nextTokens);
       setHotel(h);
     } catch {
       setError('The live drill could not start. Try again.');
@@ -89,7 +131,6 @@ export function Demo() {
     setError(null);
     setPlaying(true);
 
-    // Ensure clean start if smoke was left on by hand
     if (viewRef.current.smoke.length > 0) {
       await fetch(`/api/hotel/${hotel.code}/clear`, {
         method: 'POST',
@@ -98,11 +139,9 @@ export function Demo() {
       });
     }
 
-    // 0 s: smoke at stairs A
-    setCaption('0 s: Smoke starts at stairs A. Room 209 turns toward stairs B.');
+    setCaption('0 s: Smoke starts at stairs A. Room 209 turns toward stairs B. Room 210 stays inside until a safe waiting place is marked.');
     await toggleSmoke('A', true);
 
-    // 9 s: smoke at corridor section blocking room 209's new way
     timersRef.current.push(
       window.setTimeout(() => {
         const layout = viewRef.current.layout;
@@ -113,26 +152,25 @@ export function Demo() {
             blockZone = r209.path[1];
           }
         }
-        setCaption(`9 s: Smoke spreads to ${zoneName(blockZone)}, blocking room 209’s new way. Room 209 is told to stay inside.`);
+        setCaption(`9 s: Smoke spreads to ${zoneName(blockZone)}, blocking room 209's new way. Room 209 is told to stay inside.`);
         void toggleSmoke(blockZone, true);
       }, 9000),
     );
 
-    // 18 s: room 203 presses I am safe
     timersRef.current.push(
       window.setTimeout(() => {
         setCaption('18 s: Room 203 reaches safety and presses I am safe.');
-        if (room203Token) {
+        const t203 = tokens.deaf;
+        if (t203) {
           void fetch(`/api/hotel/${hotel.code}/safe`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: room203Token }),
+            body: JSON.stringify({ token: t203 }),
           });
         }
       }, 18_000),
     );
 
-    // 24 s: drill ends and report shows
     timersRef.current.push(
       window.setTimeout(() => {
         setCaption('24 s: All clear. The drill ends and the drill report is ready below.');
@@ -172,11 +210,22 @@ export function Demo() {
     );
   }
 
-  const blindGuest = view.guests.find((g) => g.room === '209') ?? view.guests.find((g) => g.mode === 'hear') ?? null;
-  const stageRoom = blindGuest?.room ?? (isRoom('209', view.layout) ? '209' : null);
+  const persona = PERSONAS.find((p) => p.id === activePersona) ?? PERSONAS[0];
+  const selectedGuest = view.guests.find((g) => g.room === persona.room) ?? null;
+  const stageRoom = selectedGuest?.room ?? (isRoom(persona.room, view.layout) ? persona.room : null);
   const stageRoute =
-    blindGuest?.route ??
-    (stageRoom ? findRoute(stageRoom, view.smoke, view.layout) : null);
+    selectedGuest?.route ??
+    (stageRoom
+      ? findRoute(stageRoom, view.smoke, view.layout, {
+          noStairs: persona.noStairs,
+          refuges: view.refuges,
+        })
+      : null);
+
+  const activeToken = tokens[persona.id];
+  const phoneSrc = activeToken
+    ? `/?hotel=${hotel.code}&token=${activeToken}`
+    : `/?hotel=${hotel.code}&at=${persona.room}&auto=${persona.mode}${persona.noStairs ? '&nostairs=1' : ''}`;
 
   return (
     <div className="min-h-screen bg-[#111412] text-slate-100">
@@ -208,8 +257,8 @@ export function Demo() {
         </p>
         {error && <p role="alert" className="text-sm font-semibold text-red-300">{error}</p>}
 
-        {/* Phone order: Stage first, then blind guest phone, then desk below. Desktop: Stage + Phone side-by-side, Desk below. */}
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        {/* Phone order: Stage first, then guest phone with switcher, then desk below. */}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
           <section aria-label="Live 3D hotel stage" className="min-w-0 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label="Camera view" className="inline-flex rounded-full border border-line bg-[#181d1a] p-1">
@@ -254,12 +303,35 @@ export function Demo() {
           </section>
 
           <figure className="flex min-w-0 flex-col gap-2">
-            <figcaption className="text-sm font-semibold text-slate-200">Blind guest, room 209</figcaption>
+            {/* Guest switcher above the phone */}
+            <div role="tablist" aria-label="Switch guest phone" className="grid grid-cols-2 gap-1.5">
+              {PERSONAS.map((p) => {
+                const selected = p.id === activePersona;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setActivePersona(p.id)}
+                    className={`cursor-pointer rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+                      selected
+                        ? 'border-brand-400 bg-brand-500/20 text-white'
+                        : 'border-line bg-[#161b18] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+            <figcaption className="text-sm font-semibold text-slate-200">{persona.caption}</figcaption>
             <iframe
-              title="Blind guest, room 209"
+              key={phoneSrc}
+              title={persona.caption}
               allow="autoplay; screen-wake-lock; microphone"
-              src={`/?hotel=${hotel.code}&at=209&auto=hear`}
-              className="h-[540px] w-full rounded-xl border border-line bg-[#111412] lg:h-[520px]"
+              src={phoneSrc}
+              className="h-[560px] w-full rounded-xl border border-line bg-[#111412] lg:h-[540px]"
             />
           </figure>
         </div>

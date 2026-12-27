@@ -7,6 +7,7 @@ import { answerGuestQuestion, coachDrill, readFloorPlan } from './hotelAi';
 import {
   ANSWER_MS,
   DEFAULT_LAYOUT,
+  HELP_REASONS,
   findRoute,
   isRoom,
   isZone,
@@ -14,8 +15,12 @@ import {
   validateLayout,
   zoneName,
   type DrillReport,
+  type ExitId,
+  type GuestMode,
   type GuestStatus,
   type GuestView,
+  type HelpReason,
+  type HelpRequest,
   type Lang,
   type Layout,
   type Route,
@@ -26,7 +31,8 @@ import {
 interface Guest {
   token: string;
   room: string;
-  mode: 'see' | 'hear';
+  mode: GuestMode;
+  noStairs: boolean;
   status: GuestStatus;
   deadline: number | null;
   route: Route | null;
@@ -45,6 +51,8 @@ interface Hotel {
   createdAt: number;
   layout: Layout;
   smoke: Set<Zone>;
+  refuges: Set<ExitId>;
+  helpRequests: HelpRequest[];
   guests: Map<string, Guest>;
   staff: Set<Response>;
   /** Camera answers in a row, per zone. */
@@ -84,12 +92,64 @@ function recentLog(code: string): { at: number; text: string }[] {
   const rows = getDb().prepare('SELECT at, text FROM hotel_log WHERE code = ? ORDER BY id DESC LIMIT 30').all(code) as { at: number; text: string }[];
   return rows.map((r) => ({ at: Number(r.at), text: String(r.text) }));
 }
+const HELP_CANCEL_MS = 10_000;
+
+function isHelpReason(v: unknown): v is HelpReason {
+  return v === 'fell_or_ill' || v === 'unsafe' || v === 'other';
+}
+
+function parseMode(v: unknown): GuestMode {
+  if (v === 'hear' || v === 'feel') return v;
+  return 'see';
+}
+
+function modeWord(mode: GuestMode): string {
+  if (mode === 'feel') return 'deafblind';
+  if (mode === 'hear') return 'blind';
+  return 'deaf';
+}
+
+function pickFreeHelper(h: Hotel): string | null {
+  if (h.duty.length === 0) return null;
+  const busy = new Set<string>();
+  for (const g of h.guests.values()) {
+    if (g.helper && g.status !== 'safe') busy.add(g.helper);
+  }
+  for (const hr of h.helpRequests) {
+    if (hr.helper) busy.add(hr.helper);
+  }
+  for (let i = 0; i < h.duty.length; i++) {
+    const idx = (h.dutyNext + i) % h.duty.length;
+    const candidate = h.duty[idx];
+    if (!busy.has(candidate)) {
+      h.dutyNext = (idx + 1) % h.duty.length;
+      return candidate;
+    }
+  }
+  const fallback = h.duty[h.dutyNext % h.duty.length];
+  h.dutyNext = (h.dutyNext + 1) % h.duty.length;
+  return fallback;
+}
+
 function staffView(h: Hotel): StaffView {
   return {
     layout: h.layout,
     smoke: [...h.smoke],
     duty: [...h.duty],
-    guests: [...h.guests.values()].map((g) => ({ room: g.room, mode: g.mode, status: g.status, online: g.streams.size > 0, route: g.route, reported: g.reported.size > 0, helper: g.helper, id: g.id, practised: g.practised })),
+    refuges: [...h.refuges],
+    helpRequests: h.helpRequests.map((r) => ({ ...r })),
+    guests: [...h.guests.values()].map((g) => ({
+      room: g.room,
+      mode: g.mode,
+      noStairs: g.noStairs,
+      status: g.status,
+      online: g.streams.size > 0,
+      route: g.route,
+      reported: g.reported.size > 0,
+      helper: g.helper,
+      id: g.id,
+      practised: g.practised,
+    })),
     log: recentLog(h.code),
     report: h.report,
   };
@@ -97,11 +157,15 @@ function staffView(h: Hotel): StaffView {
 const guestView = (h: Hotel, g: Guest): GuestView => ({
   layout: h.layout,
   room: g.room,
+  mode: g.mode,
+  noStairs: g.noStairs,
+  refuges: [...h.refuges],
   alarm: h.smoke.size > 0,
   safe: g.status === 'safe',
   route: g.route,
   deadline: g.deadline,
   helper: g.helper,
+  help: h.helpRequests.find((r) => r.guestId === g.id) ?? null,
   clearedAt: h.clearedAt,
 });
 const write = (r: Response, data: unknown) => r.write(`data: ${JSON.stringify(data)}\n\n`);
@@ -120,6 +184,7 @@ function finish(h: Hotel): void {
     rows: [...h.guests.values()].filter((g) => g.alertedAt !== null).map((g) => ({
       room: g.room,
       mode: g.mode,
+      noStairs: g.noStairs,
       helper: g.helper,
       seconds: g.safeAt !== null && g.alertedAt !== null ? Math.round((g.safeAt - g.alertedAt) / 1000) : null,
     })),
@@ -127,31 +192,45 @@ function finish(h: Hotel): void {
   h.startedAt = null;
 }
 
-/** Works out every guest's way again. A guest who is already out is left alone. */
+/** Works out every guest's way again. Guests who cannot use stairs get priority for the first free staff member. */
 function reroute(h: Hotel): void {
   if (h.smoke.size) h.startedAt ??= Date.now();
   else {
     finish(h);
     h.dutyNext = 0;
   }
-  for (const g of h.guests.values()) {
+  const refuges = [...h.refuges];
+  // Prioritize guests who cannot use stairs so they always receive the first free staff member
+  const ordered = [...h.guests.values()].sort((a, b) => Number(b.noStairs) - Number(a.noStairs));
+  for (const g of ordered) {
     if (!h.smoke.size) {
       Object.assign(g, { status: 'ready', route: null, deadline: null, helper: null, alertedAt: null, safeAt: null });
       g.reported.clear();
       continue;
     }
     if (g.status === 'safe') continue;
-    const next = findRoute(g.room, [...h.smoke, ...g.reported], h.layout);
+    const next = findRoute(g.room, [...h.smoke, ...g.reported], h.layout, {
+      noStairs: g.noStairs,
+      refuges,
+    });
     if (JSON.stringify(next) !== JSON.stringify(g.route)) {
-      log(h, `Room ${g.room}: ${g.route ? 'new way' : 'way sent'}, ${next.kind === 'go' ? `stairs ${next.exit}` : 'stay in the room'}`);
+      const dest =
+        next.kind === 'go'
+          ? next.waitAtRefuge
+            ? `safe waiting place by stairs ${next.exit}`
+            : `stairs ${next.exit}`
+          : 'stay in the room';
+      log(h, `Room ${g.room}: ${g.route ? 'new way' : 'way sent'}, ${dest}`);
       g.route = next;
     }
     if (g.status === 'ready') Object.assign(g, { status: 'alerted', deadline: Date.now() + ANSWER_MS, alertedAt: Date.now() });
-    if (h.duty.length > 0 && !g.helper && (g.mode === 'hear' || g.route?.kind === 'stay')) {
-      const name = h.duty[h.dutyNext % h.duty.length];
-      h.dutyNext = (h.dutyNext + 1) % h.duty.length;
-      g.helper = name;
-      log(h, `Room ${g.room}: ${name} assigned`);
+    const needsHelper = g.noStairs || g.mode === 'hear' || g.mode === 'feel' || g.route?.kind === 'stay';
+    if (h.duty.length > 0 && !g.helper && needsHelper) {
+      const name = pickFreeHelper(h);
+      if (name) {
+        g.helper = name;
+        log(h, `Room ${g.room}: ${name} assigned`);
+      }
     }
   }
 }
@@ -175,6 +254,8 @@ export function registerHotelRoutes(app: Express): void {
   const allowAskGuest = createRateLimiter(10, 600_000);
   const allowAskIp = createRateLimiter(60, 600_000);
   const allowCoachIp = createRateLimiter(10, 600_000);
+  const allowHelpGuest = createRateLimiter(6, 600_000);
+  const allowHelpIp = createRateLimiter(30, 600_000);
 
   app.post('/api/hotel', (_req, res) => {
     if (hotels.size >= MAX_HOTELS) return void res.status(503).json({ error: 'Too many hotels are open. Try again later.' });
@@ -187,6 +268,8 @@ export function registerHotelRoutes(app: Express): void {
       createdAt: Date.now(),
       layout: cloneDefaultLayout(),
       smoke: new Set(),
+      refuges: new Set(),
+      helpRequests: [],
       guests: new Map(),
       staff: new Set(),
       hits: new Map(),
@@ -205,7 +288,7 @@ export function registerHotelRoutes(app: Express): void {
   app.get('/api/hotel/:code/layout', (req, res) => {
     const h = find(req.params.code);
     if (!h) return void res.status(404).json({ error: 'This hotel code is not active.' });
-    res.json({ layout: h.layout });
+    res.json({ layout: h.layout, refuges: [...h.refuges] });
   });
 
   app.post('/api/hotel/:code/join', (req, res) => {
@@ -213,9 +296,24 @@ export function registerHotelRoutes(app: Express): void {
     if (!h) return void res.status(404).json({ error: 'This hotel code is not active.' });
     if (!isRoom(req.body?.room, h.layout)) return void res.status(400).json({ error: 'Check the room number.' });
     if (h.guests.size >= MAX_GUESTS) return void res.status(429).json({ error: 'Too many phones have joined.' });
-    const g: Guest = { token: randomBytes(16).toString('hex'), room: req.body.room, mode: req.body?.mode === 'hear' ? 'hear' : 'see', status: 'ready', deadline: null, route: null, streams: new Set(), id: randomBytes(4).toString('hex'), reported: new Set(), helper: null, alertedAt: null, safeAt: null, practised: false };
+    const g: Guest = {
+      token: randomBytes(16).toString('hex'),
+      room: req.body.room,
+      mode: parseMode(req.body?.mode),
+      noStairs: req.body?.noStairs === true,
+      status: 'ready',
+      deadline: null,
+      route: null,
+      streams: new Set(),
+      id: randomBytes(4).toString('hex'),
+      reported: new Set(),
+      helper: null,
+      alertedAt: null,
+      safeAt: null,
+      practised: false,
+    };
     h.guests.set(g.token, g);
-    log(h, `Room ${g.room}: phone joined`);
+    log(h, `Room ${g.room}: phone joined${g.noStairs ? ' (cannot use stairs)' : ''}`);
     if (h.smoke.size) reroute(h);
     push(h);
     res.status(201).json({ token: g.token });
@@ -384,12 +482,118 @@ export function registerHotelRoutes(app: Express): void {
     }
   });
 
+  /** Guest asks for help at any time, with or without a fire alarm. Rate limited per guest and per IP. */
+  app.post('/api/hotel/:code/help', (req, res) => {
+    const h = find(req.params.code);
+    const g = h?.guests.get(String(req.body?.token ?? ''));
+    if (!h || !g) return void res.status(404).json({ error: 'This phone is not joined.' });
+    if (!allowHelpGuest(g.token)) {
+      return void res.status(429).json({ error: 'Too many help requests. Call 112 if this is an emergency.' });
+    }
+    if (!allowHelpIp(req.ip ?? 'unknown')) {
+      return void res.status(429).json({ error: 'Too many help requests from this network. Call 112 if this is an emergency.' });
+    }
+    const reason = req.body?.reason;
+    if (!isHelpReason(reason)) {
+      return void res.status(400).json({ error: 'Choose what kind of help you need.' });
+    }
+    const existing = h.helpRequests.find((r) => r.guestId === g.id);
+    if (existing) {
+      existing.reason = reason;
+      log(h, `Room ${g.room}: help updated (${HELP_REASONS[reason]})`);
+      push(h);
+      return void res.json({ ok: true, help: existing });
+    }
+    const helper = pickFreeHelper(h);
+    const item: HelpRequest = {
+      id: randomBytes(4).toString('hex'),
+      guestId: g.id,
+      room: g.room,
+      reason,
+      createdAt: Date.now(),
+      helper,
+    };
+    h.helpRequests.unshift(item);
+    log(h, `Room ${g.room}: needs help (${HELP_REASONS[reason]})${helper ? `, ${helper} assigned` : ''}`);
+    push(h);
+    res.status(201).json({ ok: true, help: item });
+  });
+
+  /** Guest can cancel a help request within 10 seconds of sending it. */
+  app.post('/api/hotel/:code/help/cancel', (req, res) => {
+    const h = find(req.params.code);
+    const g = h?.guests.get(String(req.body?.token ?? ''));
+    if (!h || !g) return void res.status(404).json({ error: 'This phone is not joined.' });
+    const idx = h.helpRequests.findIndex((r) => r.guestId === g.id);
+    if (idx === -1) return void res.json({ ok: true, cancelled: false });
+    const item = h.helpRequests[idx];
+    if (Date.now() - item.createdAt > HELP_CANCEL_MS) {
+      return void res.status(409).json({ error: 'The 10 second cancel window has ended. Staff are notified.' });
+    }
+    h.helpRequests.splice(idx, 1);
+    log(h, `Room ${g.room}: help request cancelled`);
+    push(h);
+    res.json({ ok: true, cancelled: true });
+  });
+
+  /** Staff marks an active help request as done. */
+  app.post('/api/hotel/:code/help/done', (req, res) => {
+    const h = find(req.params.code);
+    if (!h || !same(req.body?.key, h.key)) return void res.status(403).json({ error: 'Only the hotel desk can do this.' });
+    const id = String(req.body?.id ?? '');
+    const idx = h.helpRequests.findIndex((r) => r.id === id);
+    if (idx !== -1) {
+      const [removed] = h.helpRequests.splice(idx, 1);
+      log(h, `Room ${removed.room}: help request done`);
+      push(h);
+    }
+    res.json({ ok: true });
+  });
+
+  /** Staff assigns a helper name to an active help request. */
+  app.post('/api/hotel/:code/help/going', (req, res) => {
+    const h = find(req.params.code);
+    if (!h || !same(req.body?.key, h.key)) return void res.status(403).json({ error: 'Only the hotel desk can do this.' });
+    const item = h.helpRequests.find((r) => r.id === req.body?.id);
+    const name = String(req.body?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (!item || !name) return void res.status(400).json({ error: 'Add the name of the person going.' });
+    item.helper = name;
+    log(h, `Room ${item.room}: ${name} is going to help`);
+    push(h);
+    res.json({ ok: true });
+  });
+
+  /** Staff marks safe waiting places (refuges) at stairs A, stairs B, both, or none (default none). */
+  app.post('/api/hotel/:code/refuges', (req, res) => {
+    const h = find(req.params.code);
+    if (!h || !same(req.body?.key, h.key)) return void res.status(403).json({ error: 'Only the hotel desk can do this.' });
+    const raw = Array.isArray(req.body?.refuges) ? req.body.refuges : [];
+    const next = new Set<ExitId>();
+    for (const item of raw) {
+      if (item === 'A' || item === 'B') next.add(item);
+    }
+    h.refuges = next;
+    const label = next.size ? [...next].map((e) => `stairs ${e}`).join(', ') : 'none';
+    log(h, `Safe waiting places: ${label}`);
+    if (h.smoke.size) reroute(h);
+    push(h);
+    res.json({ ok: true, refuges: [...h.refuges] });
+  });
+
   app.post('/api/hotel/:code/duty', (req, res) => {
     const h = find(req.params.code);
     if (!h || !same(req.body?.key, h.key)) return void res.status(403).json({ error: 'Only the hotel desk can do this.' });
     const names = parseDutyNames(req.body?.names);
     h.duty = names;
     h.dutyNext = 0;
+    if (names.length > 0) {
+      for (const hr of h.helpRequests) {
+        if (!hr.helper) {
+          const picked = pickFreeHelper(h);
+          if (picked) hr.helper = picked;
+        }
+      }
+    }
     log(h, names.length ? `Helpers on duty: ${names.join(', ')}` : 'Helpers on duty cleared');
     push(h);
     res.json({ ok: true, duty: h.duty });
@@ -473,7 +677,7 @@ export function registerHotelRoutes(app: Express): void {
       for (const g of h.guests.values()) {
         if (g.status === 'alerted' && g.deadline !== null && now >= g.deadline) {
           g.status = 'no_answer';
-          log(h, `Room ${g.room}: no answer, ${g.mode === 'hear' ? 'blind' : 'deaf'} guest needs a person`);
+          log(h, `Room ${g.room}: no answer, ${modeWord(g.mode)} guest needs a person`);
           changed = true;
         }
       }

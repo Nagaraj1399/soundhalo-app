@@ -15,6 +15,7 @@ export interface PersonOptions {
   pantsColor?: number;
   skinColor?: number;
   hairColor?: number;
+  longHair?: boolean;
   castShadow?: boolean;
 }
 
@@ -189,11 +190,31 @@ export function createPerson(opts: PersonOptions): PersonRig {
   hairCap.castShadow = shadow;
   headGroup.add(hairCap);
 
+  if (opts.longHair) {
+    // Flowing shoulder-length hair behind the head and framing both sides of the neck
+    const backHair = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.092, 0.24, 6, 12)), hairMat);
+    backHair.position.set(0, -0.11, -0.075);
+    backHair.scale.set(1.18, 1.0, 0.56);
+    backHair.castShadow = shadow;
+    const lockGeo = trackGeo(new THREE.CapsuleGeometry(0.036, 0.22, 5, 10));
+    const lockL = new THREE.Mesh(lockGeo, hairMat);
+    lockL.position.set(0.095, -0.10, -0.015);
+    lockL.rotation.z = 0.08;
+    lockL.castShadow = shadow;
+    const lockR = new THREE.Mesh(lockGeo, hairMat);
+    lockR.position.set(-0.095, -0.10, -0.015);
+    lockR.rotation.z = -0.08;
+    lockR.castShadow = shadow;
+    headGroup.add(backHair, lockL, lockR);
+  }
+
   if (opts.role === 'blind') {
-    // Low hair bun at back of head + dark glasses
-    const bun = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.056, 10, 10)), hairMat);
-    bun.position.set(0, -0.01, -0.115);
-    headGroup.add(bun);
+    if (!opts.longHair) {
+      // Low hair bun at back of head
+      const bun = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.056, 10, 10)), hairMat);
+      bun.position.set(0, -0.01, -0.115);
+      headGroup.add(bun);
+    }
 
     const glassMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0b0e11, roughness: 0.16, metalness: 0.65 }));
     const frame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.155, 0.042, 0.025)), glassMat);

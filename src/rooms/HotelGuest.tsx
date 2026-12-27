@@ -1,16 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_LAYOUT,
+  HELP_REASONS,
   exitsFor,
   isRoom,
   layoutRooms,
   routeSteps,
   spokenRoute,
+  type GuestMode,
   type GuestView,
+  type HelpReason,
   type Lang,
   type Layout,
   type Route,
 } from '../shared/building';
+import {
+  FEEL_LESSONS,
+  feelCycleMs,
+  feelPattern,
+  feelSegments,
+  feelSummary,
+  supportsVibration,
+  type FeelLesson,
+  type FeelSegment,
+} from '../shared/feel';
 import {
   createWalk,
   resetForNextExit,
@@ -37,6 +50,7 @@ import { LazyTwin } from '../twin/LazyTwin';
 import { Button, Shell } from './ui';
 
 const MAX_ASK_MS = 6000;
+const HELP_CANCEL_MS = 10_000;
 
 interface PracticeStep {
   exit: 'A' | 'B';
@@ -88,21 +102,121 @@ function directionHint(rel: { x: number; z: number }, exit: 'A' | 'B', lang: Lan
   return hi ? `सीढ़ी ${exit} आपके दाएँ है।` : `Stairs ${exit} is on your right.`;
 }
 
+/** Visual animated buzz bars for deafblind vibration patterns (shows exact timing on screen too). */
+function BuzzBars({
+  segments,
+  active = true,
+  onAlertBg = false,
+}: {
+  segments: FeelSegment[];
+  active?: boolean;
+  onAlertBg?: boolean;
+}) {
+  const [elapsed, setElapsed] = useState(0);
+  const totalMs = Math.max(1, segments.reduce((sum, s) => sum + s.ms, 0));
+
+  useEffect(() => {
+    if (!active) {
+      setElapsed(0);
+      return;
+    }
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (reduced) return;
+    let raf = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      setElapsed((now - start) % totalMs);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [active, totalMs]);
+
+  let cursor = 0;
+  const pulses = segments.map((seg, idx) => {
+    const startMs = cursor;
+    cursor += seg.ms;
+    const isNow = active && elapsed >= startMs && elapsed < cursor;
+    return { seg, idx, isNow };
+  });
+
+  const activePulse = pulses.find((p) => p.isNow && p.seg.kind !== 'gap');
+  const progressPct = active ? Math.min(100, (elapsed / totalMs) * 100) : 0;
+
+  return (
+    <div
+      className={`rounded-xl border px-3 py-2.5 ${
+        onAlertBg ? 'border-white/35 bg-black/25 text-white' : 'border-line bg-card'
+      }`}
+    >
+      <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+        <span>Vibration pattern</span>
+        <span>{activePulse?.seg.label ?? (active ? 'Pause' : 'Ready')}</span>
+      </div>
+      <div className="relative flex h-9 items-end gap-1 overflow-hidden rounded-lg bg-black/25 px-2 py-1.5">
+        {pulses.map(({ seg, idx, isNow }) => {
+          const widthGrow = Math.max(1, Math.round(seg.ms / 120));
+          if (seg.kind === 'gap') {
+            return <div key={idx} style={{ flexGrow: widthGrow }} className="h-1 rounded bg-white/15" />;
+          }
+          const hCls =
+            seg.kind === 'very_long'
+              ? 'h-full'
+              : seg.kind === 'long'
+                ? 'h-5/6'
+                : 'h-3/5';
+          const colCls =
+            seg.kind === 'very_long'
+              ? isNow
+                ? 'bg-amber-300'
+                : 'bg-amber-400/60'
+              : seg.kind === 'long'
+                ? isNow
+                  ? 'bg-emerald-300'
+                  : 'bg-emerald-400/60'
+                : isNow
+                  ? 'bg-white'
+                  : 'bg-white/60';
+          return (
+            <div
+              key={idx}
+              style={{ flexGrow: widthGrow }}
+              className={`${hCls} ${colCls} rounded-sm transition-transform duration-75 ${isNow ? 'scale-y-105' : ''}`}
+            />
+          );
+        })}
+        {active && (
+          <div
+            aria-hidden="true"
+            style={{ left: `${progressPct}%` }}
+            className="pointer-events-none absolute inset-y-0 w-0.5 bg-white/90"
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function HotelGuest({
   code,
   room: preset,
   auto,
+  presetNoStairs = false,
+  presetToken = null,
   startWalk = false,
 }: {
   code: string;
   room: string | null;
-  auto: 'see' | 'hear' | null;
+  auto: GuestMode | null;
+  presetNoStairs?: boolean;
+  presetToken?: string | null;
   startWalk?: boolean;
 }) {
   const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT);
   const [room, setRoom] = useState(preset && isRoom(preset, DEFAULT_LAYOUT) ? preset : '');
-  const [token, setToken] = useState<string | null>(null);
-  const [mode, setMode] = useState<'see' | 'hear'>('hear');
+  const [token, setToken] = useState<string | null>(presetToken);
+  const [mode, setMode] = useState<GuestMode>(auto ?? 'hear');
+  const [noStairs, setNoStairs] = useState(presetNoStairs);
   const [lang, setLang] = useState<Lang>('en');
   const [view, setView] = useState<GuestView | null>(null);
   const [live, setLive] = useState(false);
@@ -111,6 +225,17 @@ export function HotelGuest({
   const [practiceIdx, setPracticeIdx] = useState(0);
   const [repeatTick, setRepeatTick] = useState(0);
   const [practised, setPractised] = useState(false);
+
+  // Deafblind "Learn the buzzes" state
+  const [buzzLearning, setBuzzLearning] = useState(false);
+  const [activeLesson, setActiveLesson] = useState<FeelLesson>(FEEL_LESSONS[0]);
+  const [lessonPlaying, setLessonPlaying] = useState(false);
+
+  // Help-at-any-time state
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpSending, setHelpSending] = useState(false);
+  const [helpError, setHelpError] = useState<string | null>(null);
+  const [cancelLeft, setCancelLeft] = useState(0);
 
   // Sound walk state (before a fire only)
   const [walk, setWalk] = useState<WalkState | null>(null);
@@ -130,10 +255,17 @@ export function HotelGuest({
   const spoken = useRef<string | null>(null);
   const alarmAt = useRef(0);
   const helperRef = useRef<string | null>(null);
+  const helpHelperRef = useRef<string | null>(null);
   const alarmRef = useRef(false);
+  const safeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const routeChangedRef = useRef(false);
 
+  const canVibrate = supportsVibration();
   const hi = lang === 'hi';
   const activeLayout = view?.layout ?? layout;
+  const activeRoom = view?.room || room;
+  const activeMode = view?.mode ?? mode;
+  const activeNoStairs = view?.noStairs ?? noStairs;
   const availableRooms = layoutRooms(activeLayout);
 
   const say = useCallback(
@@ -154,6 +286,18 @@ export function HotelGuest({
     [lang],
   );
 
+  // Sync presetToken when switched from parent (e.g. Live drill guest switcher)
+  useEffect(() => {
+    if (presetToken && presetToken !== token) {
+      setToken(presetToken);
+      setView(null);
+      setHelpOpen(false);
+      setBuzzLearning(false);
+      setPractising(false);
+      setWalk(null);
+    }
+  }, [presetToken, token]);
+
   // Load this hotel's current floor rooms before joining.
   useEffect(() => {
     let alive = true;
@@ -172,14 +316,18 @@ export function HotelGuest({
     return () => { alive = false; };
   }, [code, preset]);
 
-  const join = async (m: 'see' | 'hear') => {
+  const join = async (m: GuestMode) => {
     setError(null);
-    // Sound and speech are allowed only after a tap, so this also unlocks them for the alert.
     unlockSound();
     unlockSpatialAudio();
     if (m === 'hear' && !startWalk) say(lang === 'hi' ? 'आप सुरक्षा सूची में हैं।' : 'You are covered.');
+    if (m === 'feel' && canVibrate) navigator.vibrate([180, 120, 180]);
     try {
-      const r = await fetch(`/api/hotel/${code}/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ room, mode: m }) });
+      const r = await fetch(`/api/hotel/${code}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room, mode: m, noStairs }),
+      });
       const b = (await r.json()) as { token?: string; error?: string };
       if (!r.ok || !b.token) throw new Error(b.error ?? 'Could not join.');
       setMode(m);
@@ -191,7 +339,7 @@ export function HotelGuest({
 
   const joined = useRef(false);
   useEffect(() => {
-    if (!auto || !room || joined.current) return;
+    if (presetToken || !auto || !room || joined.current) return;
     joined.current = true;
     void join(auto);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -203,7 +351,14 @@ export function HotelGuest({
     const es = new EventSource(`/api/hotel/${code}/stream?token=${token}`);
     let last = Date.now();
     const alive = () => { last = Date.now(); setLive(true); };
-    es.onmessage = (e) => { alive(); setView(JSON.parse(e.data) as GuestView); };
+    es.onmessage = (e) => {
+      alive();
+      const next = JSON.parse(e.data) as GuestView;
+      setView(next);
+      setRoom(next.room);
+      setMode(next.mode);
+      setNoStairs(next.noStairs);
+    };
     es.addEventListener('beat', alive);
     const t = window.setInterval(() => { if (Date.now() - last > 12_000) setLive(false); }, 1000);
     return () => { es.close(); release(); window.clearInterval(t); };
@@ -232,6 +387,47 @@ export function HotelGuest({
   helperRef.current = helper;
   alarmRef.current = !!view?.alarm;
 
+  // Focus 'I am safe' WITHOUT scrolling so 'Leave now' / 'Stay inside' is always fully visible at the top!
+  useEffect(() => {
+    if (!danger) return;
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    const id = window.requestAnimationFrame(() => {
+      window.scrollTo(0, 0);
+      safeBtnRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [danger, words]);
+
+  // 10-second cancel countdown for active help request
+  const activeHelp = view?.help ?? null;
+  useEffect(() => {
+    if (!activeHelp) {
+      setCancelLeft(0);
+      return;
+    }
+    const update = () => {
+      const msLeft = Math.max(0, HELP_CANCEL_MS - (Date.now() - activeHelp.createdAt));
+      setCancelLeft(Math.ceil(msLeft / 1000));
+    };
+    update();
+    const id = window.setInterval(update, 250);
+    return () => window.clearInterval(id);
+  }, [activeHelp]);
+
+  // Announce when a staff member is assigned to an active help request
+  useEffect(() => {
+    const hName = activeHelp?.helper ?? null;
+    if (hName && hName !== helpHelperRef.current) {
+      helpHelperRef.current = hName;
+      navigator.vibrate?.([140, 100, 140]);
+      if (activeMode === 'hear') {
+        say(hi ? `${hName} आपके कमरे में आ रहे हैं।` : `${hName} is coming to your room.`);
+      }
+    } else if (!activeHelp) {
+      helpHelperRef.current = null;
+    }
+  }, [activeHelp, activeMode, hi, say]);
+
   const markPractisedOnServer = useCallback(async () => {
     setPractised(true);
     if (!token) return;
@@ -248,39 +444,39 @@ export function HotelGuest({
   }, [code, hi, token]);
 
   const startSoundWalk = useCallback(() => {
-    if (!isRoom(room, activeLayout) || view?.alarm) return;
+    if (!isRoom(activeRoom, activeLayout) || view?.alarm) return;
     setError(null);
     setPractising(false);
+    setBuzzLearning(false);
     setWalkStepsShown(null);
     clearWalkTimers();
     unlockSound();
     unlockSpatialAudio();
-    const w = createWalk(room, activeLayout, 'A');
+    const w = createWalk(activeRoom, activeLayout, 'A');
     setWalk(w);
     const rel = targetChimePos(w);
     const intro = hi
-      ? `कमरा ${room} के दरवाज़े पर। ${directionHint(rel, 'A', lang)}`
-      : `At room ${room} door, facing the corridor. ${directionHint(rel, 'A', lang)}`;
+      ? `कमरा ${activeRoom} के दरवाज़े पर। ${directionHint(rel, 'A', lang)}`
+      : `At room ${activeRoom} door, facing the corridor. ${directionHint(rel, 'A', lang)}`;
     setWalkNote(intro);
     playExitChime(rel);
     say(intro);
-  }, [activeLayout, clearWalkTimers, hi, lang, room, say, view?.alarm]);
+  }, [activeLayout, activeRoom, clearWalkTimers, hi, lang, say, view?.alarm]);
 
-  // Open straight into Sound Walk when launched from Home screen's "Walk it by sound"
+  // Open straight into Sound Walk when launched from Home screen's "Walk room 209 by sound"
   useEffect(() => {
-    if (!startWalk || !token || autoWalkOpened.current || view?.alarm || !isRoom(room, activeLayout)) return;
+    if (!startWalk || !token || autoWalkOpened.current || view?.alarm || !isRoom(activeRoom, activeLayout)) return;
     autoWalkOpened.current = true;
-    const w = createWalk(room, activeLayout, 'A');
+    const w = createWalk(activeRoom, activeLayout, 'A');
     setWalk(w);
     const rel = targetChimePos(w);
     setWalkNote(
       hi
-        ? `कमरा ${room} के दरवाज़े पर। ${directionHint(rel, 'A', lang)}`
-        : `At room ${room} door, facing the corridor. ${directionHint(rel, 'A', lang)}`,
+        ? `कमरा ${activeRoom} के दरवाज़े पर। ${directionHint(rel, 'A', lang)}`
+        : `At room ${activeRoom} door, facing the corridor. ${directionHint(rel, 'A', lang)}`,
     );
-  }, [activeLayout, hi, lang, room, startWalk, token, view?.alarm]);
+  }, [activeLayout, activeRoom, hi, lang, startWalk, token, view?.alarm]);
 
-  // Keep walk layout in sync if hotel floor changes while walking
   useEffect(() => {
     if (!walk) return;
     if (!isRoom(walk.room, activeLayout)) {
@@ -289,12 +485,16 @@ export function HotelGuest({
     }
   }, [activeLayout, clearWalkTimers, walk]);
 
-  // If smoke starts while practising, walking by sound, or asking a question, stop immediately so the real alert takes over.
+  // If smoke starts while practising, walking, learning buzzes, or asking a question, stop immediately so the real alert takes over.
   useEffect(() => {
     if (view?.alarm) {
       if (practising) {
         setPractising(false);
         setPracticeIdx(0);
+      }
+      if (buzzLearning) {
+        setBuzzLearning(false);
+        setLessonPlaying(false);
       }
       if (walk) {
         clearWalkTimers();
@@ -305,9 +505,9 @@ export function HotelGuest({
       setQa(null);
       setAskError(null);
     }
-  }, [view?.alarm, practising, walk, clearWalkTimers]);
+  }, [view?.alarm, practising, buzzLearning, walk, clearWalkTimers]);
 
-  // Periodic exit beacon chime during Sound Walk (never plays over speech)
+  // Periodic exit beacon chime during Sound Walk
   useEffect(() => {
     if (!walk || view?.alarm || (walk.foundA && walk.foundB)) return;
     const interval = window.setInterval(() => {
@@ -407,7 +607,6 @@ export function HotelGuest({
     say(`${header} ${steps.join(hi ? '। ' : '. ')}`);
   }, [hi, lang, say, view?.alarm, walk]);
 
-  // Arrow key controls during Sound Walk
   useEffect(() => {
     if (!walk || view?.alarm) return;
     const onKey = (e: KeyboardEvent) => {
@@ -429,15 +628,17 @@ export function HotelGuest({
     return () => window.removeEventListener('keydown', onKey);
   }, [handleWalkStep, handleWalkTurn, view?.alarm, walk]);
 
-  // Real fire alarm loop + directional HRTF exit chime for hear guest (between spoken messages, never over speech)
+  // Real fire alarm loop: speech + HRTF chime for 'hear', vibration pattern loop for 'feel', visual wake frame for 'see'
   useEffect(() => {
     if (!words || !route) {
       spoken.current = null;
+      routeChangedRef.current = false;
       if ('speechSynthesis' in window) speechSynthesis.cancel();
       navigator.vibrate?.(0);
       return;
     }
     const changed = spoken.current !== null && spoken.current !== words;
+    routeChangedRef.current = changed;
     if (!changed) alarmAt.current = Date.now();
     spoken.current = words;
 
@@ -452,8 +653,33 @@ export function HotelGuest({
       }
     };
 
+    // Deafblind 'feel' mode: exact tactile vibration pattern loop
+    if (activeMode === 'feel') {
+      const firstPattern = feelPattern(route, changed);
+      const repeatPattern = feelPattern(route, false);
+      const firstCycle = feelCycleMs(route, changed);
+      const repeatCycle = feelCycleMs(route, false);
+
+      navigator.vibrate?.(firstPattern);
+      let loopTimer: number | null = null;
+      const startTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        navigator.vibrate?.(repeatPattern);
+        loopTimer = window.setInterval(() => {
+          if (!cancelled) navigator.vibrate?.(repeatPattern);
+        }, repeatCycle);
+      }, firstCycle);
+
+      return () => {
+        cancelled = true;
+        window.clearTimeout(startTimer);
+        if (loopTimer !== null) window.clearInterval(loopTimer);
+        navigator.vibrate?.(0);
+      };
+    }
+
     const startDirectionalChimes = () => {
-      if (cancelled || mode !== 'hear' || route.kind !== 'go') return;
+      if (cancelled || activeMode !== 'hear' || route.kind !== 'go') return;
       stopChimes();
       const side = route.side;
       const fireChimeIfQuiet = () => {
@@ -461,7 +687,6 @@ export function HotelGuest({
         if ('speechSynthesis' in window && speechSynthesis.speaking) return;
         playFireExitChime(side);
       };
-      // Play once shortly after speech ends, then gently between spoken repeats
       window.setTimeout(fireChimeIfQuiet, 350);
       chimeInterval = window.setInterval(fireChimeIfQuiet, 2800);
     };
@@ -470,8 +695,7 @@ export function HotelGuest({
       stopChimes();
       navigator.vibrate?.(changed && first ? [900, 200, 900] : [400, 150, 400, 150, 400]);
       if (!changed || !first) wakeTone();
-      // The first alert wakes the guest, then speaks. A changed way is spoken at once.
-      if (mode === 'hear') {
+      if (activeMode === 'hear') {
         if (speakTimer !== null) window.clearTimeout(speakTimer);
         speakTimer = window.setTimeout(() => {
           if (cancelled || spoken.current !== words) return;
@@ -484,7 +708,7 @@ export function HotelGuest({
       }
     };
     alert(true);
-    const t = window.setInterval(() => alert(false), mode === 'hear' ? 18_000 : 10_000);
+    const t = window.setInterval(() => alert(false), activeMode === 'hear' ? 18_000 : 10_000);
     return () => {
       cancelled = true;
       window.clearInterval(t);
@@ -492,12 +716,12 @@ export function HotelGuest({
       stopChimes();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [words, mode]);
+  }, [words, activeMode]);
 
   useEffect(() => {
     if (!helper || !danger) return;
     navigator.vibrate?.([120, 100, 120]);
-    if (mode === 'hear' && Date.now() - alarmAt.current > 500) {
+    if (activeMode === 'hear' && Date.now() - alarmAt.current > 500) {
       say(lang === 'hi' ? `${helper} आपकी मदद के लिए आ रहे हैं।` : `${helper} is coming to help you.`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -505,21 +729,24 @@ export function HotelGuest({
 
   const clearedAt = view?.clearedAt ?? null;
   useEffect(() => {
-    if (clearedAt && Date.now() - clearedAt < 10_000 && mode === 'hear') say(lang === 'hi' ? 'अब सब ठीक है।' : 'All clear. The hotel says the danger is over.');
+    if (clearedAt && Date.now() - clearedAt < 10_000 && activeMode === 'hear') {
+      say(lang === 'hi' ? 'अब सब ठीक है।' : 'All clear. The hotel says the danger is over.');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clearedAt]);
 
-  const practiceSteps = token && isRoom(room, activeLayout) ? buildPracticeSteps(room, lang, activeLayout) : [];
+  const practiceSteps = token && isRoom(activeRoom, activeLayout) ? buildPracticeSteps(activeRoom, lang, activeLayout) : [];
   const currentStep = practising ? practiceSteps[practiceIdx] ?? null : null;
 
   useEffect(() => {
     if (!practising || view?.alarm || !currentStep) return;
-    if (mode === 'hear') say(currentStep.spoken);
+    if (activeMode === 'hear') say(currentStep.spoken);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [practising, practiceIdx, repeatTick, mode, lang, view?.alarm]);
+  }, [practising, practiceIdx, repeatTick, activeMode, lang, view?.alarm]);
 
   const startPractice = () => {
     setError(null);
+    setBuzzLearning(false);
     unlockSound();
     setPracticeIdx(0);
     setRepeatTick((n) => n + 1);
@@ -533,15 +760,13 @@ export function HotelGuest({
     }
     setPractising(false);
     setPracticeIdx(0);
-    if (mode === 'hear') {
+    if (activeMode === 'hear') {
       say(hi ? 'अभ्यास पूरा हुआ। आपने दोनों रास्ते सीख लिए हैं।' : 'Done. You have learned both exits.');
     }
     await markPractisedOnServer();
   };
 
-  const repeatPracticeStep = () => {
-    setRepeatTick((n) => n + 1);
-  };
+  const repeatPracticeStep = () => setRepeatTick((n) => n + 1);
 
   const stopPractice = () => {
     setPractising(false);
@@ -554,6 +779,48 @@ export function HotelGuest({
     setWalk(null);
     setWalkStepsShown(null);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
+  };
+
+  const playLesson = (lesson: FeelLesson) => {
+    setActiveLesson(lesson);
+    setLessonPlaying(true);
+    navigator.vibrate?.(lesson.pattern);
+  };
+
+  const sendHelp = async (reason: HelpReason) => {
+    if (!token) return;
+    setHelpError(null);
+    setHelpSending(true);
+    try {
+      const r = await fetch(`/api/hotel/${code}/help`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, reason }),
+      });
+      const b = (await r.json()) as { error?: string };
+      if (!r.ok) throw new Error(b.error ?? 'Could not send help request.');
+      setHelpOpen(false);
+    } catch (e) {
+      setHelpError(e instanceof Error ? e.message : 'Could not send help request.');
+    } finally {
+      setHelpSending(false);
+    }
+  };
+
+  const cancelHelp = async () => {
+    if (!token) return;
+    setHelpError(null);
+    try {
+      const r = await fetch(`/api/hotel/${code}/help/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      const b = (await r.json()) as { error?: string };
+      if (!r.ok) throw new Error(b.error ?? 'Could not cancel.');
+    } catch (e) {
+      setHelpError(e instanceof Error ? e.message : 'Could not cancel.');
+    }
   };
 
   const askQuestion = async () => {
@@ -663,28 +930,88 @@ export function HotelGuest({
     }
   };
 
+  // --- LIVE ALERT SCREEN: Fits cleanly on 390 x 700 and inside the drill iframe without cutting off main button ---
   if (danger && route) {
     const stay = route.kind === 'stay';
+    const segs = activeMode === 'feel' ? feelSegments(route, routeChangedRef.current) : null;
     return (
-      <div className="on-signal flex min-h-screen flex-col justify-between gap-6 p-7 text-white" style={{ background: '#8E1F19' }}>
-        {mode === 'see' && <div aria-hidden="true" className="wake-frame pointer-events-none fixed inset-0" />}
-        <p className="text-lg font-semibold">{hi ? 'कमरा' : 'Room'} {view?.room}</p>
-        <div className="space-y-6" aria-live={mode === 'hear' ? 'off' : 'assertive'}>
-          <h1 className="font-display text-6xl font-extrabold leading-none">{hi ? (stay ? 'अंदर रहें' : 'अभी निकलें') : stay ? 'Stay inside' : 'Leave now'}</h1>
-          <ol className="space-y-3">
+      <div
+        className="on-signal flex min-h-screen flex-col justify-between gap-3 p-4 text-white sm:gap-5 sm:p-6"
+        style={{ background: '#8E1F19' }}
+      >
+        {activeMode === 'see' && <div aria-hidden="true" className="wake-frame pointer-events-none fixed inset-0" />}
+        <div className="space-y-3" aria-live={activeMode === 'hear' ? 'off' : 'assertive'}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold sm:text-base">
+            <span>{hi ? 'कमरा' : 'Room'} {view?.room}</span>
+            {activeNoStairs && (
+              <span className="rounded bg-white/20 px-2 py-0.5 text-xs font-bold">Cannot use stairs</span>
+            )}
+          </div>
+          <h1 className="font-display text-4xl font-extrabold leading-none sm:text-5xl">
+            {hi ? (stay ? 'अंदर रहें' : 'अभी निकलें') : stay ? 'Stay inside' : 'Leave now'}
+          </h1>
+          <ol className="space-y-1.5 sm:space-y-2.5">
             {routeSteps(route, lang).map((s, i) => (
-              <li key={s} className="flex gap-3 text-3xl font-bold leading-tight"><span aria-hidden="true">{i + 1}</span><span>{s}</span></li>
+              <li key={s} className="flex gap-2.5 text-xl font-bold leading-snug sm:text-2xl">
+                <span aria-hidden="true">{i + 1}</span>
+                <span>{s}</span>
+              </li>
             ))}
           </ol>
-          <p className="text-lg">{hi ? (stay ? 'होटल को पता है कि आप यहाँ हैं।' : 'लिफ़्ट का इस्तेमाल न करें।') : stay ? 'The hotel knows you are here.' : 'Do not use the lift.'}</p>
-          {helper && <p className="rounded-2xl bg-white/15 px-5 py-4 text-2xl font-bold">{hi ? `${helper} मदद के लिए आ रहे हैं` : `${helper} is coming to help you`}</p>}
+          <p className="text-sm font-medium sm:text-base">
+            {hi
+              ? stay
+                ? 'होटल को पता है कि आप यहाँ हैं।'
+                : 'लिफ़्ट का इस्तेमाल न करें।'
+              : stay
+                ? 'The hotel knows you are here.'
+                : 'Do not use the lift.'}
+          </p>
+          {activeMode === 'feel' && segs && (
+            <div className="space-y-1.5">
+              <BuzzBars segments={segs} active onAlertBg />
+              <p className="text-xs font-semibold text-white/90">{feelSummary(route, routeChangedRef.current)}</p>
+            </div>
+          )}
+          {helper && (
+            <p className="rounded-xl bg-white/15 px-3.5 py-2.5 text-lg font-bold sm:text-xl">
+              {hi ? `${helper} मदद के लिए आ रहे हैं` : `${helper} is coming to help you`}
+            </p>
+          )}
         </div>
-        <div className="space-y-3">
-          {!live && <p role="alert" className="text-lg font-bold">{hi ? 'कनेक्शन टूट गया है। यह जानकारी पुरानी हो सकती है।' : 'Connection lost. This may be out of date.'}</p>}
-          {error && <p role="alert" className="text-lg font-bold">{error}</p>}
-          <button type="button" autoFocus onClick={() => void safe()} className="min-h-24 w-full cursor-pointer rounded-3xl bg-white text-3xl font-bold text-slate-950">{hi ? 'मैं सुरक्षित हूँ' : 'I am safe'}</button>
-          {!stay && <button type="button" onClick={() => void blocked()} className="min-h-16 w-full cursor-pointer rounded-full border-2 border-white text-xl font-bold">{hi ? 'रास्ते में धुआँ है' : 'Smoke on my way'}</button>}
-          <a href="tel:112" className="flex min-h-14 items-center justify-center rounded-full border-2 border-white text-lg font-bold">{hi ? '112 पर कॉल करें' : 'Call 112'}</a>
+
+        <div className="space-y-2">
+          {!live && (
+            <p role="alert" className="text-sm font-bold">
+              {hi ? 'कनेक्शन टूट गया है। यह जानकारी पुरानी हो सकती है।' : 'Connection lost. This may be out of date.'}
+            </p>
+          )}
+          {error && <p role="alert" className="text-sm font-bold">{error}</p>}
+          <button
+            ref={safeBtnRef}
+            type="button"
+            onClick={() => void safe()}
+            className="min-h-16 w-full cursor-pointer rounded-2xl bg-white text-2xl font-bold text-slate-950 sm:min-h-20 sm:text-3xl"
+          >
+            {hi ? 'मैं सुरक्षित हूँ' : 'I am safe'}
+          </button>
+          <div className={`grid gap-2 ${!stay ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {!stay && (
+              <button
+                type="button"
+                onClick={() => void blocked()}
+                className="min-h-12 cursor-pointer rounded-full border-2 border-white px-3 text-sm font-bold sm:text-base"
+              >
+                {hi ? 'रास्ते में धुआँ है' : 'Smoke on my way'}
+              </button>
+            )}
+            <a
+              href="tel:112"
+              className="flex min-h-12 items-center justify-center rounded-full border-2 border-white px-3 text-sm font-bold sm:text-base"
+            >
+              {hi ? '112 पर कॉल करें' : 'Call 112'}
+            </a>
+          </div>
         </div>
       </div>
     );
@@ -697,24 +1024,77 @@ export function HotelGuest({
   return (
     <Shell>
       {!token ? (
-        <>
-          <h1 className="font-display text-4xl font-bold">{hi ? 'आपके कमरे के लिए आग के अलर्ट' : 'Fire alerts for your room'}</h1>
-          <label className="block font-semibold">{hi ? 'कमरा' : 'Room'}
-            <select value={room} onChange={(e) => setRoom(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-400 bg-card px-3.5 py-3 text-lg">
-              <option value="">{hi ? 'चुनें' : 'Choose'}</option>
-              {availableRooms.map((r) => <option key={r}>{r}</option>)}
-            </select>
+        <section className="space-y-5">
+          <div className="space-y-1">
+            <h1 className="font-display text-3xl font-bold sm:text-4xl">
+              {hi ? 'बाहर निकलने का रास्ता आप तक कैसे पहुँचे?' : 'How should the way out reach you?'}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              {hi ? 'अपना कमरा चुनें और अलर्ट का तरीका चुनें।' : 'Pick your room and how alerts should reach you.'}
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block font-semibold">
+              {hi ? 'कमरा' : 'Room'}
+              <select
+                value={room}
+                onChange={(e) => setRoom(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-400 bg-card px-3.5 py-3 text-lg"
+              >
+                <option value="">{hi ? 'चुनें' : 'Choose'}</option>
+                {availableRooms.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block font-semibold">
+              {hi ? 'भाषा' : 'Language'}
+              <select
+                value={lang}
+                onChange={(e) => setLang(e.target.value as Lang)}
+                className="mt-1 w-full rounded-lg border border-slate-400 bg-card px-3.5 py-3 text-lg"
+              >
+                <option value="en">English</option>
+                <option value="hi">हिन्दी</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-card px-4 py-3.5 text-base font-semibold">
+            <input
+              type="checkbox"
+              checked={noStairs}
+              onChange={(e) => setNoStairs(e.target.checked)}
+              className="h-5 w-5 accent-brand-500"
+            />
+            <span>{hi ? 'मैं सीढ़ियों का उपयोग नहीं कर सकता/सकती' : 'I cannot use stairs'}</span>
           </label>
-          <label className="block font-semibold">{hi ? 'भाषा' : 'Language'}
-            <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="mt-1 w-full rounded-lg border border-slate-400 bg-card px-3.5 py-3 text-lg">
-              <option value="en">English</option>
-              <option value="hi">हिन्दी</option>
-            </select>
-          </label>
-          <Button className="min-h-16 w-full text-xl" disabled={!room} onClick={() => void join('hear')}>{hi ? 'मुझे बोलकर अलर्ट बताएँ' : 'Speak alerts to me'}</Button>
-          <Button tone="quiet" className="min-h-16 w-full text-xl" disabled={!room} onClick={() => void join('see')}>{hi ? 'मुझे स्क्रीन पर अलर्ट दिखाएँ' : 'Show me alerts'}</Button>
+
+          <div className="space-y-2.5">
+            <Button className="min-h-16 w-full text-xl" disabled={!room} onClick={() => void join('hear')}>
+              {hi ? 'बोलकर बताएँ' : 'Speak it'}
+            </Button>
+            <Button tone="quiet" className="min-h-16 w-full text-xl" disabled={!room} onClick={() => void join('see')}>
+              {hi ? 'स्क्रीन पर दिखाएँ' : 'Show it'}
+            </Button>
+            <Button
+              tone="quiet"
+              className="min-h-16 w-full text-xl"
+              disabled={!room || !canVibrate}
+              onClick={() => void join('feel')}
+            >
+              {hi ? 'वाइब्रेशन से बताएँ' : 'Vibrate it'}
+            </Button>
+            {!canVibrate && (
+              <p role="status" className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3.5 py-2.5 text-sm font-medium text-amber-200">
+                This phone&apos;s browser cannot vibrate. Choose Speak it or Show it instead.
+              </p>
+            )}
+          </div>
+
           {error && <p role="alert" className="font-medium text-red-700 dark:text-red-300">{error}</p>}
-        </>
+        </section>
       ) : walk ? (
         <section aria-label={hi ? 'आवाज़ से रास्ता चलें' : 'Walk it by sound'} className="space-y-5">
           {startWalk && (
@@ -809,14 +1189,65 @@ export function HotelGuest({
             </div>
           )}
         </section>
+      ) : buzzLearning ? (
+        <section aria-label="Learn the buzzes" className="space-y-5">
+          <div className="space-y-1">
+            <h1 className="font-display text-3xl font-bold">Learn the buzzes</h1>
+            <p className="text-base text-slate-600 dark:text-slate-300">
+              Press each button to feel its buzz pattern and read its meaning in large text or on a braille display.
+            </p>
+            {!canVibrate && (
+              <p role="status" className="text-sm font-semibold text-amber-300">
+                This phone&apos;s browser cannot vibrate. You can still watch the bars and read each pattern below.
+              </p>
+            )}
+          </div>
+
+          <div aria-live="polite" className="space-y-3 rounded-xl border border-line bg-card p-5">
+            <p className="text-sm font-semibold text-slate-400">{activeLesson.buzzWords}</p>
+            <h2 className="font-display text-3xl font-bold">{activeLesson.title}</h2>
+            <p className="text-xl font-medium">{activeLesson.meaning}</p>
+            <BuzzBars segments={activeLesson.segments} active={lessonPlaying} />
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {FEEL_LESSONS.map((lesson) => (
+              <button
+                key={lesson.id}
+                type="button"
+                onClick={() => playLesson(lesson)}
+                className={`min-h-16 cursor-pointer rounded-xl border px-4 py-3 text-left transition ${
+                  activeLesson.id === lesson.id
+                    ? 'border-brand-400 bg-brand-500/15'
+                    : 'border-line bg-card hover:border-slate-400'
+                }`}
+              >
+                <span className="block text-lg font-bold">{lesson.title}</span>
+                <span className="block text-sm text-slate-400">{lesson.buzzWords}</span>
+              </button>
+            ))}
+          </div>
+
+          <Button
+            tone="quiet"
+            className="min-h-14 w-full text-lg"
+            onClick={() => {
+              navigator.vibrate?.(0);
+              setLessonPlaying(false);
+              setBuzzLearning(false);
+            }}
+          >
+            Done
+          </Button>
+        </section>
       ) : practising && currentStep ? (
         <section aria-label={hi ? 'बाहर निकलने का रास्ता सीखें' : 'Learn my way out'} className="space-y-6">
           <p className="text-lg font-semibold text-slate-600 dark:text-slate-300">
             {hi
-              ? `कमरा ${room} · रास्ता ${currentStep.exitNum} / 2: सीढ़ी ${currentStep.exit}`
-              : `Room ${room} · Exit ${currentStep.exitNum} of 2: stairs ${currentStep.exit}`}
+              ? `कमरा ${activeRoom} · रास्ता ${currentStep.exitNum} / 2: सीढ़ी ${currentStep.exit}`
+              : `Room ${activeRoom} · Exit ${currentStep.exitNum} of 2: stairs ${currentStep.exit}`}
           </p>
-          <div aria-live={mode === 'hear' ? 'off' : 'polite'} className="space-y-4 rounded-xl border border-line bg-card p-6">
+          <div aria-live={activeMode === 'hear' ? 'off' : 'polite'} className="space-y-4 rounded-xl border border-line bg-card p-6">
             <p className="text-base font-semibold text-slate-600 dark:text-slate-300">
               {hi
                 ? currentStep.exit === 'A'
@@ -847,24 +1278,66 @@ export function HotelGuest({
         </section>
       ) : (
         <>
-          <h1 aria-live="polite" className="font-display text-5xl font-bold">
+          <h1 aria-live="polite" className="font-display text-4xl font-bold sm:text-5xl">
             {!live
               ? hi ? 'कनेक्शन नहीं है' : 'Not connected'
               : view?.alarm && view.safe
                 ? hi ? 'आप सुरक्षित दर्ज हैं' : 'You are marked safe'
                 : hi ? 'आप सुरक्षित सूची में हैं' : 'You are covered'}
           </h1>
+
+          {/* Active help request status with 10 s Cancel and always-visible Call 112 */}
+          {activeHelp && (
+            <section
+              aria-live="assertive"
+              className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-950/50 p-4 text-white"
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-200">Help requested</p>
+              <p className="text-xl font-bold">
+                {activeHelp.helper
+                  ? `${activeHelp.helper} is coming to your room`
+                  : 'Hotel desk notified. Staff are being sent to your room.'}
+              </p>
+              <p className="text-sm text-amber-100">{HELP_REASONS[activeHelp.reason]}</p>
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                {cancelLeft > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void cancelHelp()}
+                    className="min-h-12 flex-1 cursor-pointer rounded-full border-2 border-white bg-transparent px-4 text-base font-bold text-white"
+                  >
+                    Cancel ({cancelLeft} s)
+                  </button>
+                )}
+                <a
+                  href="tel:112"
+                  className="flex min-h-12 flex-1 items-center justify-center rounded-full bg-white px-4 text-base font-bold text-slate-950"
+                >
+                  Call 112
+                </a>
+              </div>
+            </section>
+          )}
+
           {live && clearedAt && !view?.alarm && (
-            <p role="status" className="rounded-xl bg-brand-500 p-5 text-xl font-bold text-white">
+            <p role="status" className="rounded-xl bg-brand-500 p-4 text-lg font-bold text-white">
               {hi ? 'अब सब ठीक है। होटल के अनुसार खतरा टल गया है।' : 'All clear. The hotel says the danger is over.'}
             </p>
           )}
-          <p className="text-xl">
+
+          <p className="text-lg sm:text-xl">
             {hi
-              ? `कमरा ${room}। ${mode === 'hear' ? 'अलर्ट बोलकर बताए जाएँगे।' : 'अलर्ट स्क्रीन पर दिखेंगे।'}`
-              : `Room ${room}. ${mode === 'hear' ? 'Alerts will be spoken.' : 'Alerts will be shown.'}`}
+              ? `कमरा ${activeRoom}। ${activeMode === 'feel' ? 'अलर्ट वाइब्रेशन से आएँगे।' : activeMode === 'hear' ? 'अलर्ट बोलकर बताए जाएँगे।' : 'अलर्ट स्क्रीन पर दिखेंगे।'}`
+              : `Room ${activeRoom}. ${
+                  activeMode === 'feel'
+                    ? 'Alerts will vibrate.'
+                    : activeMode === 'hear'
+                      ? 'Alerts will be spoken.'
+                      : 'Alerts will be shown.'
+                }${activeNoStairs ? ' Cannot use stairs.' : ''}`}
           </p>
-          <p className="text-lg">
+
+          <p className="text-base sm:text-lg">
             {live
               ? hi
                 ? 'यह पेज खुला रखें। धुआँ होने पर आपका रास्ता अपने आप आ जाएगा।'
@@ -873,14 +1346,72 @@ export function HotelGuest({
                 ? 'कनेक्शन वापस आने तक होटल के अलर्ट नहीं मिलेंगे।'
                 : 'You will not get hotel alerts until the connection returns.'}
           </p>
+
+          {/* Help at any time (works with or without a fire alarm) */}
+          {!activeHelp && (
+            <div className="space-y-3 rounded-xl border border-line bg-card p-4">
+              {!helpOpen ? (
+                <button
+                  type="button"
+                  onClick={() => { setHelpOpen(true); setHelpError(null); }}
+                  className="min-h-14 w-full cursor-pointer rounded-full border-2 border-amber-400 bg-amber-950/40 px-5 text-lg font-bold text-amber-100 hover:bg-amber-900/50"
+                >
+                  {hi ? 'मुझे अभी मदद चाहिए' : 'I need help now'}
+                </button>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-lg font-bold">What kind of help do you need?</h2>
+                    <button
+                      type="button"
+                      onClick={() => setHelpOpen(false)}
+                      className="cursor-pointer text-sm underline text-slate-300"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  {(['fell_or_ill', 'unsafe', 'other'] as HelpReason[]).map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      disabled={helpSending}
+                      onClick={() => void sendHelp(reason)}
+                      className="min-h-14 w-full cursor-pointer rounded-xl border border-amber-400/70 bg-amber-950/50 px-4 text-left text-lg font-bold text-white hover:bg-amber-900/60 disabled:opacity-50"
+                    >
+                      {HELP_REASONS[reason]}
+                    </button>
+                  ))}
+                  <a
+                    href="tel:112"
+                    className="flex min-h-12 w-full items-center justify-center rounded-full border border-slate-400 text-base font-bold"
+                  >
+                    Call 112
+                  </a>
+                </div>
+              )}
+              {helpError && <p role="alert" className="text-sm font-semibold text-red-300">{helpError}</p>}
+            </div>
+          )}
+
           {!view?.alarm && (
             <div className="space-y-3">
-              <Button className="min-h-16 w-full text-xl" onClick={startSoundWalk}>
-                {hi ? 'आवाज़ से रास्ता चलें' : 'Walk it by sound'}
-              </Button>
+              {activeMode === 'feel' ? (
+                <Button className="min-h-16 w-full text-xl" onClick={() => setBuzzLearning(true)}>
+                  Learn the buzzes
+                </Button>
+              ) : (
+                <Button className="min-h-16 w-full text-xl" onClick={startSoundWalk}>
+                  {hi ? 'आवाज़ से रास्ता चलें' : 'Walk it by sound'}
+                </Button>
+              )}
               <Button tone="quiet" className="min-h-16 w-full text-xl" onClick={startPractice}>
                 {hi ? 'बाहर निकलने का रास्ता सीखें' : 'Learn my way out'}
               </Button>
+              {activeMode !== 'feel' && (
+                <Button tone="quiet" className="min-h-14 w-full text-lg" onClick={() => setBuzzLearning(true)}>
+                  Learn the buzzes
+                </Button>
+              )}
               {practised && (
                 <p role="status" className="text-lg font-semibold text-brand-700 dark:text-brand-300">
                   {hi ? 'आपने दोनों रास्ते सीख लिए हैं।' : 'You learned both exits.'}

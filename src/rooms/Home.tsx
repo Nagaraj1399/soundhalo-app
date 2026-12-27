@@ -100,7 +100,9 @@ export function Home() {
       <HotelGuest
         code={code}
         room={q.get('at')}
-        auto={auto === 'see' || auto === 'hear' ? auto : null}
+        auto={auto === 'see' || auto === 'hear' || auto === 'feel' ? auto : null}
+        presetNoStairs={q.get('nostairs') === '1'}
+        presetToken={q.get('token')}
         startWalk={q.get('walk') === '1'}
       />
     );

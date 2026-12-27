@@ -12,7 +12,8 @@ import {
 export interface TwinGuest {
   id: string;
   room: string;
-  mode: 'see' | 'hear';
+  mode: 'see' | 'hear' | 'feel';
+  noStairs?: boolean;
   status: GuestStatus;
   route?: Route | null;
   helper?: string | null;
@@ -119,7 +120,7 @@ export function FloorMap2D({
     return (
       <div key={key} className={`flex h-16 sm:h-20 flex-col items-center justify-center rounded-xl px-1 text-center font-semibold ${tone(g?.status, r === selectedRoom)}`}>
         <span className="max-w-full truncate">{r}</span>
-        {g && <span className="text-xs sm:text-sm">{g.mode === 'hear' ? 'Blind' : 'Deaf'}</span>}
+        {g && <span className="text-xs sm:text-sm">{g.mode === 'feel' ? 'Deafblind' : g.mode === 'hear' ? 'Blind' : 'Deaf'}</span>}
       </div>
     );
   };

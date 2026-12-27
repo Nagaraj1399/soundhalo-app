@@ -367,10 +367,12 @@ export function buildHotelModel(
     const toZ = (lz: number) => sign * (HALF_CORR + lz);
     const roomCenterZ = toZ(ROOM_D / 2);
 
+    const FRONT_CUT_H = 0.28;
+
     if (!room) {
       emptyBays.push({ x: cx, y: 0.012, z: roomCenterZ, sx: CELL_W - 0.04, sy: 0.024, sz: ROOM_D - 0.04 });
       pushWall(CELL_W, WALL_T, cx, sign * HALF_CORR, colIdx);
-      pushWall(CELL_W, WALL_T, cx, isTop ? outerZTop : outerZBot, colIdx);
+      pushWall(CELL_W, WALL_T, cx, isTop ? outerZTop : outerZBot, colIdx, isTop ? WALL_H : FRONT_CUT_H);
       return;
     }
 
@@ -379,19 +381,26 @@ export function buildHotelModel(
 
     roomCarpets.push({ x: cx, y: 0.018, z: roomCenterZ, sx: CELL_W - 0.08, sy: 0.024, sz: ROOM_D - 0.08 });
 
-    // Outer wall with moonlight window
+    // Outer wall: full height with moonlight window on north (top) row; low cutaway plinth on south (bottom) row so rooms 207-212 and guests are never hidden
     const outerZ = isTop ? outerZTop : outerZBot;
-    pushWall(1.26, WALL_T, cx - 0.57, outerZ, colIdx);
-    pushWall(0.14, WALL_T, cx + 1.13, outerZ, colIdx);
-    pushWall(1.04, WALL_T, cx + 0.58, outerZ, colIdx, 0.56);
-    windowFrames.push(
-      { x: cx + 0.58, y: 0.58, z: outerZ, sx: 1.06, sy: 0.045, sz: WALL_T + 0.03 },
-      { x: cx + 0.58, y: 1.44, z: outerZ, sx: 1.06, sy: 0.055, sz: WALL_T + 0.03 },
-      { x: cx + 0.07, y: 1.01, z: outerZ, sx: 0.045, sy: 0.86, sz: WALL_T + 0.02 },
-      { x: cx + 1.09, y: 1.01, z: outerZ, sx: 0.045, sy: 0.86, sz: WALL_T + 0.02 },
-      { x: cx + 0.58, y: 1.01, z: outerZ, sx: 0.03, sy: 0.86, sz: WALL_T + 0.01 },
-    );
-    windowPanes.push({ x: cx + 0.58, y: 1.01, z: outerZ, sx: 1.0, sy: 0.82, sz: 0.025 });
+    if (isTop) {
+      pushWall(1.26, WALL_T, cx - 0.57, outerZ, colIdx);
+      pushWall(0.14, WALL_T, cx + 1.13, outerZ, colIdx);
+      pushWall(1.04, WALL_T, cx + 0.58, outerZ, colIdx, 0.56);
+      windowFrames.push(
+        { x: cx + 0.58, y: 0.58, z: outerZ, sx: 1.06, sy: 0.045, sz: WALL_T + 0.03 },
+        { x: cx + 0.58, y: 1.44, z: outerZ, sx: 1.06, sy: 0.055, sz: WALL_T + 0.03 },
+        { x: cx + 0.07, y: 1.01, z: outerZ, sx: 0.045, sy: 0.86, sz: WALL_T + 0.02 },
+        { x: cx + 1.09, y: 1.01, z: outerZ, sx: 0.045, sy: 0.86, sz: WALL_T + 0.02 },
+        { x: cx + 0.58, y: 1.01, z: outerZ, sx: 0.03, sy: 0.86, sz: WALL_T + 0.01 },
+      );
+      windowPanes.push({ x: cx + 0.58, y: 1.01, z: outerZ, sx: 1.0, sy: 0.82, sz: 0.025 });
+    } else {
+      pushWall(CELL_W, WALL_T, cx, outerZ, colIdx, FRONT_CUT_H);
+      // Subtle low window sill glass strip marking the outer window without hiding the room
+      windowFrames.push({ x: cx + 0.58, y: FRONT_CUT_H + 0.045, z: outerZ, sx: 1.06, sy: 0.04, sz: WALL_T + 0.03 });
+      windowPanes.push({ x: cx + 0.58, y: FRONT_CUT_H + 0.095, z: outerZ, sx: 1.0, sy: 0.06, sz: 0.025 });
+    }
     moonSpills.push({ x: cx + 0.58, z: toZ(2.26), sx: 1.18, sz: 1.26 });
 
     // Partition walls
@@ -444,15 +453,15 @@ export function buildHotelModel(
       ry: 0,
     });
 
-    // Room furniture (bed, sheets, pillow, runner, bedside table, lamp, phone, wardrobe)
+    // Room furniture: full-length bed with white sheets, pillow, and coloured runner
     bedFrames.push(
-      { x: anc.bedX, y: 0.14, z: anc.bedZ, sx: 0.98, sy: 0.24, sz: 1.88 },
-      { x: anc.bedX, y: 0.56, z: toZ(2.74), sx: 1.0, sy: 0.74, sz: 0.09 },
+      { x: anc.bedX, y: 0.14, z: toZ(1.78), sx: 1.02, sy: 0.24, sz: 1.96 },
+      { x: anc.bedX, y: isTop ? 0.56 : 0.36, z: toZ(2.74), sx: 1.04, sy: isTop ? 0.74 : 0.36, sz: 0.08 },
     );
-    mattresses.push({ x: anc.bedX, y: 0.34, z: anc.bedZ, sx: 0.92, sy: 0.20, sz: 1.80 });
-    pillows.push({ x: anc.bedX, y: 0.49, z: toZ(2.50), sx: 0.72, sy: 0.11, sz: 0.34 });
-    bedRunners.push({ x: anc.bedX, y: 0.452, z: toZ(1.22), sx: 0.94, sy: 0.025, sz: 0.46, color: runnerColor });
-    contactShadows.push({ x: anc.bedX, z: anc.bedZ, sx: 1.18, sz: 2.08 });
+    mattresses.push({ x: anc.bedX, y: 0.34, z: toZ(1.78), sx: 0.96, sy: 0.20, sz: 1.88 });
+    pillows.push({ x: anc.bedX, y: 0.49, z: toZ(2.48), sx: 0.74, sy: 0.12, sz: 0.36 });
+    bedRunners.push({ x: anc.bedX, y: 0.452, z: toZ(1.16), sx: 0.98, sy: 0.026, sz: 0.50, color: runnerColor });
+    contactShadows.push({ x: anc.bedX, z: toZ(1.78), sx: 1.22, sz: 2.16 });
 
     sideTables.push({ x: anc.tableX, y: 0.24, z: anc.tableZ, sx: 0.40, sy: 0.46, sz: 0.40 });
     lampStems.push({ x: anc.tableX - 0.06, y: 0.56, z: anc.tableZ + sign * 0.06, sx: 0.04, sy: 0.18, sz: 0.04 });
@@ -673,7 +682,7 @@ export function buildHotelModel(
     const outerX = sx + (isA ? -STAIR_W / 2 : STAIR_W / 2);
     pushWall(WALL_T, totalD, outerX, 0, ord);
     pushWall(STAIR_W, WALL_T, sx, outerZTop, ord);
-    pushWall(STAIR_W, WALL_T, sx, outerZBot, ord);
+    pushWall(STAIR_W, WALL_T, sx, outerZBot, ord, 0.28);
     const portalX = sx + (isA ? STAIR_W / 2 : -STAIR_W / 2);
     pushWall(WALL_T, ROOM_D, portalX, -(HALF_CORR + ROOM_D / 2), ord);
     pushWall(WALL_T, ROOM_D, portalX, HALF_CORR + ROOM_D / 2, ord);

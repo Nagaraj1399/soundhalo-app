@@ -141,7 +141,7 @@ function buildRouteRibbonGeometry(points: THREE.Vector3[], width = 0.28): { geo:
 interface LiveGuestSim {
   id: string;
   room: string;
-  mode: 'see' | 'hear';
+  mode: 'see' | 'hear' | 'feel';
   rig: PersonRig;
   x: number;
   z: number;
@@ -302,9 +302,9 @@ export default function Twin(props: TwinProps) {
     scene.add(hotelRoot, routeGroup, actorsGroup);
 
     // Story & Sound-Walk articulated characters (created once and reused!)
-    const storyGuest = createPerson({ role: 'blind', castShadow: !isSoftwareGl });
+    const storyGuest = createPerson({ role: 'blind', longHair: true, castShadow: !isSoftwareGl });
     const storyStaff = createPerson({ role: 'staff', castShadow: !isSoftwareGl });
-    const walkerPerson = createPerson({ role: 'blind', castShadow: !isSoftwareGl });
+    const walkerPerson = createPerson({ role: 'blind', longHair: true, castShadow: !isSoftwareGl });
     storyGuest.root.visible = false;
     storyStaff.root.visible = false;
     walkerPerson.root.visible = false;
@@ -588,7 +588,11 @@ export default function Twin(props: TwinProps) {
             actorsGroup.remove(sim.rig.root);
             sim.rig.dispose();
           }
-          const rig = createPerson({ role: g.mode === 'hear' ? 'blind' : 'deaf', castShadow: !isSoftwareGl });
+          const rig = createPerson({
+            role: g.mode === 'hear' || g.mode === 'feel' ? 'blind' : 'deaf',
+            longHair: g.mode === 'hear',
+            castShadow: !isSoftwareGl,
+          });
           actorsGroup.add(rig.root);
           sim = {
             id: g.id,

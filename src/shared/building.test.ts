@@ -160,3 +160,28 @@ test('for a 5-column layout with one empty cell, every room and every mix of smo
     }
   }
 });
+
+test('cannot use stairs: for every room, every mix of smoke, and every safe waiting place combo, never crosses smoke and never sends down stairs', () => {
+  const refugeConfigs: ('A' | 'B')[][] = [[], ['A'], ['B'], ['A', 'B']];
+  for (const refuges of refugeConfigs) {
+    for (let m = 0; m < 1 << ZONES.length; m++) {
+      const smoke = ZONES.filter((_, i) => m & (1 << i)) as Zone[];
+      for (const room of ROOMS) {
+        const r = findRoute(room, smoke, DEFAULT_LAYOUT, { noStairs: true, refuges });
+        if (refuges.length === 0) {
+          assert.equal(r.kind, 'stay', `${room} with no refuges must stay`);
+          continue;
+        }
+        if (r.kind === 'go') {
+          assert.ok(refuges.includes(r.exit), `${room} routed to unmarked refuge ${r.exit}`);
+          assert.equal(r.waitAtRefuge, true);
+          assert.ok(!r.path.some((z) => smoke.includes(z)), `${room} crossed smoke ${smoke}`);
+          const lastStep = r.steps[r.steps.length - 1];
+          assert.match(lastStep, new RegExp(`Wait at the safe place by stairs ${r.exit}\\. Staff are coming\\.`));
+          assert.doesNotMatch(lastStep, /straight ahead/i);
+        }
+      }
+    }
+  }
+});
+

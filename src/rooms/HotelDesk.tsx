@@ -2,18 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   DEFAULT_LAYOUT,
+  HELP_REASONS,
   layoutRooms,
   parseRowText,
   trimRowPadding,
   validateLayout,
   zoneName,
   zones,
+  type ExitId,
+  type GuestMode,
   type Layout,
   type StaffView,
   type Zone,
 } from '../shared/building';
 import { shrinkToJpegBase64 } from '../lib/image';
 import { SoundHaloLogo } from '../lib/logo';
+import { unlockSound, wakeTone } from '../lib/wake';
 import { FloorMap2D } from '../twin/FloorMap2D';
 import { LazyTwin } from '../twin/LazyTwin';
 import { Button } from './ui';
@@ -21,12 +25,22 @@ import { Button } from './ui';
 const LOOK_MS = 4000;
 const STATUS = { ready: 'Ready', alerted: 'Alerted, waiting', safe: 'Safe', no_answer: 'No answer. Send a person' } as const;
 const ORDER = { no_answer: 0, alerted: 1, ready: 2, safe: 3 } as const;
+const MODE_LABEL: Record<GuestMode, string> = { hear: 'Blind', see: 'Deaf', feel: 'Deafblind' };
 
 export interface Hotel { code: string; key: string }
 
 export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel | null; embedded?: boolean }) {
   const [hotel, setHotel] = useState<Hotel | null>(opened);
-  const [view, setView] = useState<StaffView>({ layout: DEFAULT_LAYOUT, smoke: [], duty: [], guests: [], log: [], report: null });
+  const [view, setView] = useState<StaffView>({
+    layout: DEFAULT_LAYOUT,
+    smoke: [],
+    duty: [],
+    refuges: [],
+    helpRequests: [],
+    guests: [],
+    log: [],
+    report: null,
+  });
   const [live, setLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [helper, setHelper] = useState('');
@@ -56,6 +70,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
 
   const video = useRef<HTMLVideoElement>(null);
   const stopCamera = useRef<(() => void) | null>(null);
+  const seenHelpIds = useRef<Set<string>>(new Set());
 
   const layout: Layout = view.layout ?? DEFAULT_LAYOUT;
   const allZones = zones(layout);
@@ -64,6 +79,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   const zonesKey = allZones.join('\0');
 
   const open = async () => {
+    unlockSound();
     try {
       const r = await fetch('/api/hotel', { method: 'POST' });
       if (!r.ok) throw new Error();
@@ -75,7 +91,17 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   useEffect(() => {
     if (!hotel) return;
     const es = new EventSource(`/api/hotel/${hotel.code}/stream?key=${hotel.key}`);
-    es.onmessage = (e) => { setLive(true); setView(JSON.parse(e.data) as StaffView); };
+    es.onmessage = (e) => {
+      setLive(true);
+      const next = JSON.parse(e.data) as StaffView;
+      for (const hr of next.helpRequests ?? []) {
+        if (!seenHelpIds.current.has(hr.id)) {
+          seenHelpIds.current.add(hr.id);
+          wakeTone();
+        }
+      }
+      setView(next);
+    };
     es.onerror = () => setLive(false);
     return () => es.close();
   }, [hotel]);
@@ -246,6 +272,57 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
         )}
         <p aria-live="assertive" className={`ml-auto rounded-full px-4 py-1.5 font-semibold ${alarm ? 'bg-[#8E1F19] text-white' : 'border border-line'}`}>{!live ? 'Not connected' : alarm ? `Smoke at ${view.smoke.map(zoneName).join(', ')}` : 'All clear'}</p>
       </header>
+
+      {/* Active guest help requests always shown at the very top */}
+      {view.helpRequests.length > 0 && (
+        <section
+          aria-live="assertive"
+          aria-label="Guest help requests"
+          className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-950/60 p-4 text-white"
+        >
+          <h2 className="font-display text-xl font-bold text-amber-200">Help needed now</h2>
+          <ul className="divide-y divide-amber-400/30">
+            {view.helpRequests.map((hr) => (
+              <li key={hr.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                <div>
+                  <p className="text-lg font-bold">
+                    Room {hr.room}: {HELP_REASONS[hr.reason]}
+                  </p>
+                  <p className="text-sm text-amber-100">
+                    {new Date(hr.createdAt).toLocaleTimeString([], { hour12: false })}
+                    {hr.helper ? ` · ${hr.helper} is going` : ' · No staff assigned yet'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {!hr.helper && helper.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        post('help/going', { id: hr.id, name: helper }).catch((e: Error) => setError(e.message));
+                      }}
+                      className="min-h-10 cursor-pointer rounded-full border border-white px-4 text-sm font-bold text-white"
+                    >
+                      Send {helper.trim()}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      post('help/done', { id: hr.id }).catch((e: Error) => setError(e.message));
+                    }}
+                    className="min-h-10 cursor-pointer rounded-full bg-white px-5 text-sm font-bold text-slate-950"
+                  >
+                    Done
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {!embedded && (
         <LazyTwin
           layout={layout}
@@ -268,6 +345,40 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
         <p className="text-slate-600 dark:text-slate-300">Press the stairs or a corridor section to mark smoke, or press again to clear it.</p>
         {alarm && <Button tone="quiet" className="ml-auto" onClick={() => { post('clear', {}).catch((e: Error) => setError(e.message)); }}>All clear</Button>}
       </div>
+
+      {/* Safe waiting places (refuges) for guests who cannot use stairs */}
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 text-sm">
+        <span className="font-semibold">Safe waiting place (for guests who cannot use stairs):</span>
+        {([
+          { label: 'None', val: [] as ExitId[] },
+          { label: 'Stairs A', val: ['A'] as ExitId[] },
+          { label: 'Stairs B', val: ['B'] as ExitId[] },
+          { label: 'Both', val: ['A', 'B'] as ExitId[] },
+        ]).map((opt) => {
+          const curKey = [...view.refuges].sort().join(',');
+          const optKey = [...opt.val].sort().join(',');
+          const active = curKey === optKey;
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                setError(null);
+                post('refuges', { refuges: opt.val }).catch((e: Error) => setError(e.message));
+              }}
+              className={`min-h-9 cursor-pointer rounded-lg border px-3 font-semibold transition ${
+                active
+                  ? 'border-brand-400 bg-brand-500/20 text-white'
+                  : 'border-line bg-transparent text-slate-300 hover:border-slate-400'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
       {error && <p role="alert" className="font-semibold text-red-700 dark:text-red-300">{error}</p>}
       {view.report && !alarm && (
         <section className="rounded-xl border border-line bg-card p-5">
@@ -276,7 +387,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[20rem] text-left tabular-nums">
               <thead><tr><th className="py-1 pr-2">Room</th><th className="pr-2">Guest</th><th className="pr-2">Said safe after</th><th>Person sent</th></tr></thead>
-              <tbody>{view.report.rows.map((r, i) => <tr key={i} className="border-t border-line"><td className="py-1.5 pr-2">{r.room}</td><td className="pr-2">{r.mode === 'hear' ? 'Blind' : 'Deaf'}</td><td className="pr-2">{r.seconds === null ? 'Did not say' : `${r.seconds} s`}</td><td>{r.helper ?? 'None'}</td></tr>)}</tbody>
+              <tbody>{view.report.rows.map((r, i) => <tr key={i} className="border-t border-line"><td className="py-1.5 pr-2">{r.room}</td><td className="pr-2">{MODE_LABEL[r.mode]}{r.noStairs ? ', cannot use stairs' : ''}</td><td className="pr-2">{r.seconds === null ? 'Did not say' : `${r.seconds} s`}</td><td>{r.helper ?? 'None'}</td></tr>)}</tbody>
             </table>
           </div>
           <div className="mt-4 space-y-3 border-t border-line pt-4">
@@ -319,7 +430,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
                   className="mt-1 w-full rounded-lg border border-slate-400 bg-transparent px-3 py-2 text-base"
                 />
               </label>
-              <p id="duty-help" className="text-xs text-slate-600 dark:text-slate-300">When smoke starts, assigned automatically to blind guests and anyone told to stay.</p>
+              <p id="duty-help" className="text-xs text-slate-600 dark:text-slate-300">When smoke starts, assigned first to guests who cannot use stairs, then blind or deafblind guests and anyone told to stay.</p>
               <div className="flex items-center gap-3">
                 <Button type="submit" tone="quiet" className="min-h-11 px-5 text-sm">Save</Button>
                 {dutySaved && <span role="status" className="text-sm font-semibold text-brand-700 dark:text-brand-300">Saved</span>}
@@ -336,13 +447,14 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
           <ul className="divide-y divide-line">
             {[...view.guests].sort((a, b) => ORDER[a.status] - ORDER[b.status]).map((g) => (
               <li key={g.id} className="py-2.5">
-                <b>Room {g.room}</b>, {g.mode === 'hear' ? 'blind' : 'deaf'} guest
+                <b>Room {g.room}</b>, {MODE_LABEL[g.mode].toLowerCase()} guest
+                {g.noStairs && <><br /><b className="text-amber-300">Cannot use stairs</b></>}
                 <br />
                 <span className={g.status === 'no_answer' ? 'font-bold text-red-700 dark:text-red-300' : ''}>{STATUS[g.status]}</span>
                 {!g.online && ', phone offline'}
                 {g.practised && <><br />Knows both exits</>}
                 {g.reported && <><br />Says the way is blocked</>}
-                {g.helper ? <><br /><b>{g.helper} is going</b></> : (g.status === 'no_answer' || g.reported || g.route?.kind === 'stay') && g.status !== 'safe' && (
+                {g.helper ? <><br /><b>{g.helper} is going</b></> : (g.status === 'no_answer' || g.reported || g.route?.kind === 'stay' || g.noStairs) && g.status !== 'safe' && (
                   <button
                     type="button"
                     aria-label={`${helper.trim() ? `Send ${helper.trim()}` : 'Send a person'} to room ${g.room}`}

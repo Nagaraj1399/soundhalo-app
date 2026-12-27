@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   clubDemoSmokeAt,
   createCrowdSimulation,
+  median,
   runFullSimulation,
   snapshotCrowd,
   stepCrowd,
@@ -87,3 +88,34 @@ test('snapshots at 2, 10, 16, and 30 s show realistic queue buildup without Soun
     }
   }
 });
+
+test('compliance 100%, 70%, and 40% all evacuate cleanly and partial compliance sends more people to Main door', () => {
+  const r100 = runFullSimulation('with', { count: 80, seed: 202604, compliance: 1.0, maxSeconds: 120 });
+  const r70 = runFullSimulation('with', { count: 80, seed: 202604, compliance: 0.7, maxSeconds: 120 });
+  const r40 = runFullSimulation('with', { count: 80, seed: 202604, compliance: 0.4, maxSeconds: 120 });
+  const r0 = runFullSimulation('with', { count: 80, seed: 202604, compliance: 0, maxSeconds: 120 });
+  const rWithout = runFullSimulation('without', { count: 80, seed: 202604, maxSeconds: 120 });
+
+  assert.equal(r100.outCount, 80);
+  assert.equal(r70.outCount, 80);
+  assert.equal(r40.outCount, 80);
+  assert.equal(r0.outCount, 80);
+
+  // 0% compliance matches 'without' behavior identically
+  assert.equal(r0.allOutAt, rWithout.allOutAt);
+  assert.deepEqual(r0.exitedByDoor, rWithout.exitedByDoor);
+
+  // At 10s before Main door smokes, 40% compliance builds a bigger Main queue than 100% compliance
+  const s100 = createCrowdSimulation('with', { count: 80, seed: 202604, compliance: 1.0 });
+  const s40 = createCrowdSimulation('with', { count: 80, seed: 202604, compliance: 0.4 });
+  stepCrowd(s100, 10);
+  stepCrowd(s40, 10);
+  const q100 = snapshotCrowd(s100).queues.main;
+  const q40 = snapshotCrowd(s40).queues.main;
+  assert.ok(q40 > q100, `Expected bigger Main queue at 40% (${q40}) than 100% (${q100})`);
+
+  // Median helper sanity check
+  assert.equal(median([10, 30, 20]), 20);
+  assert.equal(median([10, 40, 20, 30]), 25);
+});
+

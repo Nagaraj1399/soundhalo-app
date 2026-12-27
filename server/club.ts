@@ -357,7 +357,7 @@ export function registerClubRoutes(app: Express): void {
     if (!hadSmoke && c.smoke.size > 0) {
       c.alarmEpochMs = Date.now();
       for (const g of c.guests.values()) g.safe = false;
-      logClub(c, `Smoke marked at cell ${cell} — alarm started`);
+      logClub(c, `Smoke marked at cell ${cell}. Alarm started`);
     } else if (hadSmoke && c.smoke.size === 0) {
       c.alarmEpochMs = null;
       logClub(c, 'All smoke cleared');

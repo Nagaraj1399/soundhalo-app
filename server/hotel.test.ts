@@ -361,3 +361,173 @@ test('hotelAi parsers validate floor plans, cap ask answers to 40 words, and enf
   assert.deepEqual(parseCoachResult(JSON.stringify({ points: ['A', 'B', 'C', 'D'] })), ['A', 'B', 'C']);
   assert.equal(parseCoachResult(JSON.stringify({ points: ['Only one'] })), null);
 });
+
+test('noStairs guest stays by default, routes to marked safe waiting place when set, and gets first free staff member', async () => {
+  const { base, close } = await startTestServer();
+  try {
+    const { code, key } = (await (await fetch(`${base}/api/hotel`, { method: 'POST' })).json()) as { code: string; key: string };
+    await fetch(`${base}/api/hotel/${code}/duty`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, names: 'Ravi, Meera' }),
+    });
+
+    // Join blind guest first, then deafblind guest, then noStairs guest last
+    await fetch(`${base}/api/hotel/${code}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room: '209', mode: 'hear' }),
+    });
+    const deafblind = (await (
+      await fetch(`${base}/api/hotel/${code}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: '208', mode: 'feel' }),
+      })
+    ).json()) as { token: string };
+    const noStairs = (await (
+      await fetch(`${base}/api/hotel/${code}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: '210', mode: 'see', noStairs: true }),
+      })
+    ).json()) as { token: string };
+
+    // Smoke at A: default refuges = [] -> 210 stays in room and gets FIRST free staff member (Ravi!)
+    await fetch(`${base}/api/hotel/${code}/smoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, zone: 'A', on: true }),
+    });
+
+    const staff1 = await readFirstEvent<StaffView>(`${base}/api/hotel/${code}/stream?key=${key}`);
+    const byRoom1 = new Map(staff1.guests.map((g) => [g.room, g]));
+    assert.deepEqual(staff1.refuges, []);
+    assert.equal(byRoom1.get('208')?.mode, 'feel');
+    assert.equal(byRoom1.get('210')?.noStairs, true);
+    assert.equal(byRoom1.get('210')?.route?.kind, 'stay');
+    assert.equal(byRoom1.get('210')?.helper, 'Ravi');
+    assert.equal(byRoom1.get('209')?.helper, 'Meera');
+
+    // Mark stairs B as safe waiting place -> 210 immediately routes to safe place by stairs B
+    const refRes = await fetch(`${base}/api/hotel/${code}/refuges`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, refuges: ['B'] }),
+    });
+    assert.equal(refRes.status, 200);
+
+    const gView = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${noStairs.token}`);
+    assert.equal(gView.noStairs, true);
+    assert.deepEqual(gView.refuges, ['B']);
+    assert.ok(gView.route?.kind === 'go' && gView.route.exit === 'B' && gView.route.waitAtRefuge === true);
+
+    const dbView = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${deafblind.token}`);
+    assert.equal(dbView.mode, 'feel');
+  } finally {
+    await close();
+  }
+});
+
+test('help at any time works without an alarm, assigns free staff, allows cancel within 10s, lets desk mark done, and enforces rate limits', async () => {
+  const { base, close } = await startTestServer();
+  try {
+    const { code, key } = (await (await fetch(`${base}/api/hotel`, { method: 'POST' })).json()) as { code: string; key: string };
+    await fetch(`${base}/api/hotel/${code}/duty`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, names: 'Ravi, Meera' }),
+    });
+    const { token } = (await (
+      await fetch(`${base}/api/hotel/${code}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: '204', mode: 'hear' }),
+      })
+    ).json()) as { token: string };
+
+    // Send help with NO alarm active
+    const badReason = await fetch(`${base}/api/hotel/${code}/help`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, reason: 'invalid' }),
+    });
+    assert.equal(badReason.status, 400);
+
+    const sent = await fetch(`${base}/api/hotel/${code}/help`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, reason: 'fell_or_ill' }),
+    });
+    assert.equal(sent.status, 201);
+    const { help } = (await sent.json()) as { help: { id: string; helper: string | null; reason: string } };
+    assert.equal(help.helper, 'Ravi');
+    assert.equal(help.reason, 'fell_or_ill');
+
+    // Visible on both staff and guest SSE views
+    const staff = await readFirstEvent<StaffView>(`${base}/api/hotel/${code}/stream?key=${key}`);
+    assert.equal(staff.helpRequests.length, 1);
+    assert.equal(staff.helpRequests[0].room, '204');
+    assert.equal(staff.helpRequests[0].helper, 'Ravi');
+
+    const guest = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${token}`);
+    assert.equal(guest.alarm, false);
+    assert.equal(guest.help?.helper, 'Ravi');
+
+    // Guest cancels within 10s
+    const cancel = await fetch(`${base}/api/hotel/${code}/help/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    assert.equal(cancel.status, 200);
+    assert.equal(((await cancel.json()) as { cancelled: boolean }).cancelled, true);
+
+    const staffAfterCancel = await readFirstEvent<StaffView>(`${base}/api/hotel/${code}/stream?key=${key}`);
+    assert.equal(staffAfterCancel.helpRequests.length, 0);
+
+    // Send again and let desk mark it Done
+    const sent2 = await fetch(`${base}/api/hotel/${code}/help`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, reason: 'unsafe' }),
+    });
+    assert.equal(sent2.status, 201);
+    const { help: help2 } = (await sent2.json()) as { help: { id: string } };
+
+    const doneForbidden = await fetch(`${base}/api/hotel/${code}/help/done`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'wrong', id: help2.id }),
+    });
+    assert.equal(doneForbidden.status, 403);
+
+    const doneOk = await fetch(`${base}/api/hotel/${code}/help/done`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, id: help2.id }),
+    });
+    assert.equal(doneOk.status, 200);
+
+    const staffAfterDone = await readFirstEvent<StaffView>(`${base}/api/hotel/${code}/stream?key=${key}`);
+    assert.equal(staffAfterDone.helpRequests.length, 0);
+
+    // Rate limit per guest (already used 3 requests above, allow up to 6 in 10 minutes -> 7th returns 429)
+    let got429 = false;
+    for (let i = 0; i < 6; i++) {
+      const r = await fetch(`${base}/api/hotel/${code}/help`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, reason: 'other' }),
+      });
+      if (r.status === 429) {
+        got429 = true;
+        break;
+      }
+    }
+    assert.equal(got429, true);
+  } finally {
+    await close();
+  }
+});
+

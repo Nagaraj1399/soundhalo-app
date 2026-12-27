@@ -24,6 +24,10 @@ export interface ClubTwinProps {
   agents?: CrowdAgent[];
   /** 'whole' shows the whole club; 'blind' follows the blind guest closely. */
   cameraMode?: 'whole' | 'blind';
+  /** True during the pre-fire party phase (moving colored party lights, dancing/drinking). */
+  partyPhase?: boolean;
+  /** True for SoundHalo talking exits (green sound rings). False for plain exit signs only. */
+  talkingExits?: boolean;
   /** Autoplay ambient club + brief exit demo loop (used on Home hero). */
   autoplay?: boolean;
   /** Optional click callback when a floor cell is tapped (used on ClubDesk). */
@@ -76,31 +80,31 @@ function createDanceFloorTexture(aniso: number): THREE.CanvasTexture {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#14171c';
+  ctx.fillStyle = '#252b34';
   ctx.fillRect(0, 0, 512, 512);
 
   const tiles = 8;
   const sz = 512 / tiles;
   const palette = [
-    'rgba(78, 130, 196, 0.16)',
-    'rgba(168, 86, 178, 0.15)',
-    'rgba(220, 146, 72, 0.14)',
-    'rgba(58, 166, 144, 0.15)',
+    'rgba(96, 168, 245, 0.34)',
+    'rgba(214, 108, 224, 0.32)',
+    'rgba(248, 174, 84, 0.30)',
+    'rgba(74, 212, 182, 0.32)',
   ];
   for (let r = 0; r < tiles; r++) {
     for (let col = 0; col < tiles; col++) {
       const x = col * sz;
       const y = r * sz;
-      ctx.fillStyle = '#191d24';
+      ctx.fillStyle = '#2c3340';
       ctx.fillRect(x + 3, y + 3, sz - 6, sz - 6);
       const tint = palette[(r * 3 + col * 5) % palette.length];
-      const g = ctx.createRadialGradient(x + sz / 2, y + sz / 2, 4, x + sz / 2, y + sz / 2, sz * 0.52);
+      const g = ctx.createRadialGradient(x + sz / 2, y + sz / 2, 4, x + sz / 2, y + sz / 2, sz * 0.56);
       g.addColorStop(0, tint);
-      g.addColorStop(1, 'rgba(20,23,28,0)');
+      g.addColorStop(1, 'rgba(36,42,54,0)');
       ctx.fillStyle = g;
       ctx.fillRect(x + 3, y + 3, sz - 6, sz - 6);
 
-      ctx.strokeStyle = 'rgba(130, 172, 210, 0.28)';
+      ctx.strokeStyle = 'rgba(176, 208, 242, 0.38)';
       ctx.lineWidth = 2;
       ctx.strokeRect(x + 4, y + 4, sz - 8, sz - 8);
     }
@@ -141,10 +145,9 @@ function createPalmThatchTexture(aniso: number): THREE.CanvasTexture {
   c.height = 128;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 128, 128);
-  // Stylized warm woven palm-frond strips with open light gaps
   for (let i = 0; i < 22; i++) {
     const y = (i / 22) * 128;
-    ctx.strokeStyle = i % 2 === 0 ? 'rgba(92, 74, 48, 0.85)' : 'rgba(68, 86, 52, 0.78)';
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(116, 94, 62, 0.85)' : 'rgba(84, 108, 66, 0.78)';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(0, y);
@@ -171,10 +174,14 @@ function hasWebGLSupport(): boolean {
 }
 
 const CROWD_SHIRTS = [
-  0x5c7ea6, 0xa8566a, 0x4f8c78, 0xc48a46,
-  0x7c63a6, 0xc26952, 0x568aa8, 0x9aa05a,
+  0x5b9bd5, 0xd96b83, 0x4db894, 0xe5a44b,
+  0x9b7be0, 0xe07b5c, 0x52b6d8, 0xb8c45e,
 ];
-const CROWD_SKINS = [0xd8a882, 0xc48f68, 0xe2ba98, 0x9f6c4c, 0xb8825e];
+const CROWD_PANTS = [
+  0x2d3748, 0x3a3245, 0x2a3b38, 0x45382e, 0x263140,
+];
+const CROWD_SKINS = [0xe4b892, 0xd19c74, 0xedc8a8, 0xa87250, 0xc38b66];
+const CROWD_HAIR = [0x1c1714, 0x3b2618, 0x6b4423, 0xc79b52, 0x8a3b22, 0x555961];
 
 const _m4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -182,6 +189,9 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _scale = new THREE.Vector3();
 const _col = new THREE.Color();
+const _offset = new THREE.Vector3();
+const _baseQuat = new THREE.Quaternion();
+const _localQuat = new THREE.Quaternion();
 
 export function Club({
   hall = DEFAULT_HALL,
@@ -189,6 +199,8 @@ export function Club({
   closedExits = [],
   agents,
   cameraMode = 'whole',
+  partyPhase,
+  talkingExits = true,
   autoplay = false,
   onCellClick,
   className = '',
@@ -196,8 +208,8 @@ export function Club({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [webglOk, setWebglOk] = useState(true);
 
-  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, autoplay, onCellClick });
-  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, autoplay, onCellClick };
+  const propsRef = useRef({ hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick });
+  propsRef.current = { hall, smoke, closedExits, agents, cameraMode, partyPhase, talkingExits, autoplay, onCellClick };
 
   useEffect(() => {
     if (!hasWebGLSupport()) {
@@ -219,7 +231,7 @@ export function Club({
     renderer.setSize(host.clientWidth || 640, host.clientHeight || 400);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.28;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -228,7 +240,6 @@ export function Club({
     renderer.domElement.style.height = '100%';
     host.appendChild(renderer.domElement);
 
-    // Detect slower / software WebGL renderers to tune instanced crowd density smoothly
     const gl = renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
@@ -237,8 +248,8 @@ export function Club({
     const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0f1311);
-    scene.fog = new THREE.FogExp2(0x0f1311, 0.011);
+    scene.background = new THREE.Color(0x131816);
+    scene.fog = new THREE.FogExp2(0x131816, 0.0075);
 
     const camera = new THREE.PerspectiveCamera(
       36,
@@ -257,22 +268,23 @@ export function Club({
     const sharedTex = createHotelTextures(maxAniso);
     const danceTex = trackTex(createDanceFloorTexture(maxAniso));
     const palmTex = trackTex(createPalmThatchTexture(maxAniso));
-    const exitGreenTex = trackTex(createClubSignTexture('EXIT', '#127335', '#9ff2ab', '#f4fff6', maxAniso));
-    const exitRedTex = trackTex(createClubSignTexture('CLOSED', '#7f1d1d', '#fca5a5', '#fef2f2', maxAniso));
-    const noWayTex = trackTex(createClubSignTexture('NO WAY OUT', '#6b1414', '#f87171', '#fee2e2', maxAniso));
+    const exitGreenTex = trackTex(createClubSignTexture('EXIT', '#15803d', '#bbf7d0', '#ffffff', maxAniso));
+    const exitRedTex = trackTex(createClubSignTexture('CLOSED', '#991b1b', '#fca5a5', '#fef2f2', maxAniso));
+    const noWayTex = trackTex(createClubSignTexture('NO WAY OUT', '#7f1d1d', '#f87171', '#fee2e2', maxAniso));
 
     const hallW = hall.cols * HALL_CELL_METERS;
     const hallD = hall.rows * HALL_CELL_METERS;
     const halfW = hallW / 2;
     const halfD = hallD / 2;
-    const WALL_H = 2.15;
+    const WALL_H = 2.05;
+    const FRONT_WALL_H = 0.28; // Low cutaway south wall so bar and people are never hidden
     const WALL_T = 0.22;
 
-    // --- Lighting (only 1 shadow caster to keep phone GPU snappy) ---
-    const hemi = new THREE.HemisphereLight(0x88a8c8, 0x26201c, 0.92);
+    // --- Bright, crisp club lighting (1 shadow caster to stay fast on phones) ---
+    const hemi = new THREE.HemisphereLight(0xb8d0ea, 0x3b332c, 1.45);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xffead2, 1.15);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.5);
     keyLight.position.set(10, 18, 12);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -283,18 +295,27 @@ export function Club({
     keyLight.shadow.bias = -0.001;
     scene.add(keyLight);
 
-    const barWarmLight = new THREE.PointLight(0xffb463, 2.2, 12, 1.5);
-    barWarmLight.position.set(-1.0, 2.2, halfD - 1.4);
+    const barWarmLight = new THREE.PointLight(0xffbf6b, 4.2, 16, 1.3);
+    barWarmLight.position.set(-1.0, 2.5, halfD - 1.4);
     scene.add(barWarmLight);
 
-    const stageLight = new THREE.PointLight(0x8b76ff, 2.4, 13, 1.4);
-    stageLight.position.set(0, 2.5, -halfD + 1.8);
-    scene.add(stageLight);
+    const partyLightA = new THREE.PointLight(0xd946ef, 4.6, 15, 1.35);
+    partyLightA.position.set(-2.5, 2.6, -1.5);
+    scene.add(partyLightA);
+
+    const partyLightB = new THREE.PointLight(0x38bdf8, 4.6, 15, 1.35);
+    partyLightB.position.set(2.5, 2.6, -0.5);
+    scene.add(partyLightB);
+
+    // Bright overhead room emergency fill light (turns ON when fire starts!)
+    const roomEmergencyLight = new THREE.PointLight(0xfff7e6, 0, 24, 1.15);
+    roomEmergencyLight.position.set(0, 4.2, 0.2);
+    scene.add(roomEmergencyLight);
 
     // --- Ground & Club Floor ---
     const tablePlane = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(70, 70)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x0e1210, roughness: 0.96 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x131916, roughness: 0.94 })),
     );
     tablePlane.rotation.x = -Math.PI / 2;
     tablePlane.position.y = -0.06;
@@ -302,7 +323,7 @@ export function Club({
 
     const baseFloor = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(hallW + 0.6, 0.12, hallD + 0.6)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x1b1f1d, roughness: 0.85, metalness: 0.08 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x353d3a, roughness: 0.78, metalness: 0.08 })),
     );
     baseFloor.position.set(0, -0.06, 0);
     baseFloor.receiveShadow = true;
@@ -317,15 +338,15 @@ export function Club({
     pickFloor.position.y = 0.02;
     scene.add(pickFloor);
 
-    // Softly glowing dance floor (cols 2..7, rows 1..4 => 12 m x 8 m)
+    // Glowing patterned dance floor (cols 2..7, rows 1..4 => 12 m x 8 m)
     const danceMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: danceTex,
         emissiveMap: danceTex,
-        emissive: new THREE.Color(0x6e88b8),
-        emissiveIntensity: 0.55,
-        roughness: 0.35,
-        metalness: 0.18,
+        emissive: new THREE.Color(0x90b4e8),
+        emissiveIntensity: 0.72,
+        roughness: 0.34,
+        metalness: 0.15,
       }),
     );
     const danceFloor = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(12, 8)), danceMat);
@@ -334,16 +355,37 @@ export function Club({
     danceFloor.receiveShadow = true;
     scene.add(danceFloor);
 
-    // --- Architectural Perimeter Walls with Real Cut Doorways ---
-    const wallMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.plaster, color: 0x6f685f, roughness: 0.88 }));
-    const wallTopMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x262421, roughness: 0.78 }));
-    const woodMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0x7a5136, roughness: 0.62 }));
-    const darkMetalMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x22262a, roughness: 0.45, metalness: 0.65 }));
+    // Moving colored floor spotlight pools during the party
+    const partyPools: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number }[] = [];
+    const poolColors = [0xf472b6, 0x38bdf8, 0xfbbf24];
+    for (let i = 0; i < 3; i++) {
+      const pMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          map: sharedTex.warmGlow,
+          color: poolColors[i],
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      const pMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.4, 4.4)), pMat);
+      pMesh.rotation.x = -Math.PI / 2;
+      pMesh.position.set(-2.5 + i * 2.5, 0.028, -1.0);
+      scene.add(pMesh);
+      partyPools.push({ mesh: pMesh, mat: pMat, phase: i * 2.1 });
+    }
+
+    // --- Architectural Perimeter Walls with Cutaway South Front Wall ---
+    const wallMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.plaster, color: 0xa3988b, roughness: 0.84 }));
+    const wallTopMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x383430, roughness: 0.74 }));
+    const woodMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0x9c6844, roughness: 0.58 }));
+    const darkMetalMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2d333a, roughness: 0.42, metalness: 0.58 }));
 
     const addWallSeg = (cx: number, cz: number, sx: number, sz: number, h = WALL_H) => {
       const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sx, h, sz)), wallMat);
       m.position.set(cx, h / 2, cz);
-      m.castShadow = true;
+      m.castShadow = h > 0.6;
       m.receiveShadow = true;
       scene.add(m);
       const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sx + 0.02, 0.05, sz + 0.02)), wallTopMat);
@@ -351,31 +393,31 @@ export function Club({
       scene.add(cap);
     };
 
-    // North wall (full length behind stage)
-    addWallSeg(0, -halfD - WALL_T / 2, hallW + WALL_T * 2, WALL_T);
+    // North wall (full height behind stage)
+    addWallSeg(0, -halfD - WALL_T / 2, hallW + WALL_T * 2, WALL_T, WALL_H);
 
-    // South wall (gap at Terrace door col 8 => x = 7.0)
-    addWallSeg(-2.0, halfD + WALL_T / 2, 16.0, WALL_T); // x from -10 to +6
-    addWallSeg(9.0, halfD + WALL_T / 2, 2.2, WALL_T); // x from +7.9 to +10.1
+    // South wall (LOW cutaway plinth so bar, stools, bottles, and guests stay completely visible!)
+    addWallSeg(-2.0, halfD + WALL_T / 2, 16.0, WALL_T, FRONT_WALL_H);
+    addWallSeg(9.0, halfD + WALL_T / 2, 2.2, WALL_T, FRONT_WALL_H);
 
     // West wall (gaps at Garden door row 3 z=0 and Kitchen door row 6 z=6)
-    addWallSeg(-halfW - WALL_T / 2, -4.0, WALL_T, 6.0); // z from -7 to -1
-    addWallSeg(-halfW - WALL_T / 2, 3.0, WALL_T, 4.2); // z from +0.9 to +5.1
+    addWallSeg(-halfW - WALL_T / 2, -4.0, WALL_T, 6.0, WALL_H);
+    addWallSeg(-halfW - WALL_T / 2, 3.0, WALL_T, 4.2, 1.35);
 
     // East wall (gap at Main door row 3 z=0)
-    addWallSeg(halfW + WALL_T / 2, -4.0, WALL_T, 6.0); // z from -7 to -1
-    addWallSeg(halfW + WALL_T / 2, 4.0, WALL_T, 6.2); // z from +0.9 to +7.1
+    addWallSeg(halfW + WALL_T / 2, -4.0, WALL_T, 6.0, WALL_H);
+    addWallSeg(halfW + WALL_T / 2, 4.0, WALL_T, 6.2, 1.35);
 
     // North-west DJ booth & North-east Store room enclosed blocks
     const boothPos = cellToWorld(0, hall);
-    addWallSeg(boothPos.x, boothPos.z, HALL_CELL_METERS - 0.08, HALL_CELL_METERS - 0.08, 1.9);
+    addWallSeg(boothPos.x, boothPos.z, HALL_CELL_METERS - 0.08, HALL_CELL_METERS - 0.08, 1.85);
 
     const storePos = cellToWorld(hall.blockedDoor.wallCell, hall);
-    addWallSeg(storePos.x, storePos.z, HALL_CELL_METERS - 0.08, HALL_CELL_METERS - 0.08, 1.9);
+    addWallSeg(storePos.x, storePos.z, HALL_CELL_METERS - 0.08, HALL_CELL_METERS - 0.08, 1.85);
 
     // Store room locked door facing south toward hall + bold red NO WAY OUT sign
-    const storeDoor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 1.75, 0.08)), woodMat);
-    storeDoor.position.set(storePos.x, 0.88, storePos.z + HALL_CELL_METERS * 0.48);
+    const storeDoor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 1.72, 0.08)), woodMat);
+    storeDoor.position.set(storePos.x, 0.86, storePos.z + HALL_CELL_METERS * 0.48);
     scene.add(storeDoor);
     const noWaySign = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(1.32, 0.48)),
@@ -387,18 +429,17 @@ export function Club({
     // --- Stage (North, cols 2..7, row 0 => 12 m x 2 m) ---
     const stageMesh = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(12.0, 0.55, 2.0)),
-      trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0x3b2c38, roughness: 0.72 })),
+      trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0x523c4e, roughness: 0.68 })),
     );
     stageMesh.position.set(0, 0.275, -halfD + 1.0);
     stageMesh.receiveShadow = true;
     stageMesh.castShadow = true;
     scene.add(stageMesh);
 
-    // DJ booth table + decks + speakers
     const djDesk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.95, 0.85)), darkMetalMat);
     djDesk.position.set(0, 0.55 + 0.475, -halfD + 1.05);
     scene.add(djDesk);
-    const djGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x7c5cff }));
+    const djGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xa78bfa }));
     const djFront = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.5, 0.25)), djGlowMat);
     djFront.position.set(0, 1.06, -halfD + 1.49);
     scene.add(djFront);
@@ -406,7 +447,7 @@ export function Club({
     // Speakers on both sides of the stage
     const spkGeo = trackGeo(new THREE.BoxGeometry(0.95, 1.45, 0.75));
     const coneGeo = trackGeo(new THREE.CircleGeometry(0.26, 16));
-    const coneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111316, roughness: 0.5, metalness: 0.3 }));
+    const coneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x16191e, roughness: 0.48, metalness: 0.3 }));
     for (const sx of [-4.6, 4.6]) {
       const spk = new THREE.Mesh(spkGeo, darkMetalMat);
       spk.position.set(sx, 0.55 + 0.725, -halfD + 1.05);
@@ -417,30 +458,30 @@ export function Club({
       scene.add(cone);
     }
 
-    // Sweeping DJ light beams (turn OFF during alarm)
+    // Sweeping colored DJ party light beams (turn OFF immediately when fire starts)
     const beamGroup = new THREE.Group();
     scene.add(beamGroup);
     const beamCones: { pivot: THREE.Group; mat: THREE.MeshBasicMaterial; phase: number }[] = [];
-    const beamColors = [0x8b5cf6, 0x38bdf8, 0xf472b6];
-    for (let i = 0; i < 3; i++) {
+    const beamColors = [0xc084fc, 0x38bdf8, 0xf472b6, 0xfbbf24];
+    for (let i = 0; i < 4; i++) {
       const pivot = new THREE.Group();
-      pivot.position.set(-3.2 + i * 3.2, 2.75, -halfD + 1.3);
+      pivot.position.set(-4.2 + i * 2.8, 2.75, -halfD + 1.3);
       const bMat = trackMat(
         new THREE.MeshBasicMaterial({
           color: beamColors[i],
           transparent: true,
-          opacity: 0.12,
+          opacity: 0.22,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
         }),
       );
-      const cone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.65, 6.2, 16, 1, true)), bMat);
-      cone.position.set(0, -3.1, 0);
+      const cone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.75, 6.8, 16, 1, true)), bMat);
+      cone.position.set(0, -3.4, 0);
       pivot.add(cone);
       pivot.rotation.x = 0.62;
       beamGroup.add(pivot);
-      beamCones.push({ pivot, mat: bMat, phase: i * 2.1 });
+      beamCones.push({ pivot, mat: bMat, phase: i * 1.65 });
     }
 
     // --- Long Bar (South, cols 2..6, row 6 => 10 m x 2 m) ---
@@ -453,21 +494,21 @@ export function Club({
     scene.add(barCounter);
     const barTop = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(9.8, 0.08, 1.62)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x2d1e15, roughness: 0.25, metalness: 0.15 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x452d1f, roughness: 0.25, metalness: 0.15 })),
     );
     barTop.position.set(barCenterX, 1.08, barCenterZ);
     scene.add(barTop);
 
     // Warm under-bar LED strip
-    const barLedMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffb347 }));
-    const barLed = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(9.2, 0.12)), barLedMat);
+    const barLedMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffc864 }));
+    const barLed = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(9.2, 0.14)), barLedMat);
     barLed.position.set(barCenterX, 0.96, barCenterZ - 0.74);
     barLed.rotation.y = Math.PI;
     scene.add(barLed);
 
-    // Instanced colorful bottles on the bar (1 draw call!)
-    const bottleGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.055, 0.28, 8));
-    const bottleMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.15 }));
+    // Instanced colorful bottles on the bar (1 draw call)
+    const bottleGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 0.3, 8));
+    const bottleMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.18, metalness: 0.12 }));
     const bottleCount = 26;
     const bottles = new THREE.InstancedMesh(bottleGeo, bottleMat, bottleCount);
     const bottleCols = [0x34d399, 0xfbbf24, 0x60a5fa, 0xf87171, 0xe879f9];
@@ -483,9 +524,9 @@ export function Club({
     if (bottles.instanceColor) bottles.instanceColor.needsUpdate = true;
     scene.add(bottles);
 
-    // Bar stools along the north side of the bar (instanced: 1 draw call)
-    const stoolGeo = trackGeo(new THREE.CylinderGeometry(0.19, 0.15, 0.68, 10));
-    const stoolMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2a22, roughness: 0.7 }));
+    // Bar stools along the north side of the bar
+    const stoolGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.16, 0.68, 10));
+    const stoolMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c4234, roughness: 0.65 }));
     const barStools = new THREE.InstancedMesh(stoolGeo, stoolMat, 8);
     for (let i = 0; i < 8; i++) {
       _m4.makeTranslation(barCenterX - 3.85 + i * 1.1, 0.34, barCenterZ - 1.08);
@@ -494,21 +535,21 @@ export function Club({
     barStools.instanceMatrix.needsUpdate = true;
     scene.add(barStools);
 
-    // --- Lounge Tables with Small Warm Table Lamps (instanced where possible) ---
+    // --- Lounge Tables with Bright Warm Table Lamps ---
     const tableCount = hall.safePlaces.length;
-    const tTopGeo = trackGeo(new THREE.CylinderGeometry(0.52, 0.52, 0.06, 16));
+    const tTopGeo = trackGeo(new THREE.CylinderGeometry(0.54, 0.54, 0.06, 16));
     const tLegGeo = trackGeo(new THREE.CylinderGeometry(0.07, 0.14, 0.72, 10));
-    const lampShadeGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.13, 0.18, 10));
-    const lampMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffd08a }));
+    const lampShadeGeo = trackGeo(new THREE.CylinderGeometry(0.09, 0.14, 0.2, 10));
+    const lampMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffe2a8 }));
     const tableTops = new THREE.InstancedMesh(tTopGeo, woodMat, tableCount);
     const tableLegs = new THREE.InstancedMesh(tLegGeo, darkMetalMat, tableCount);
     const tableLamps = new THREE.InstancedMesh(lampShadeGeo, lampMat, tableCount);
-    const glowPlaneGeo = trackGeo(new THREE.PlaneGeometry(1.9, 1.9));
+    const glowPlaneGeo = trackGeo(new THREE.PlaneGeometry(2.4, 2.4));
     const tableGlowMat = trackMat(
       new THREE.MeshBasicMaterial({
         map: sharedTex.warmGlow,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.75,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -516,7 +557,6 @@ export function Club({
 
     hall.safePlaces.forEach((p, idx) => {
       const wp = cellToWorld(p.cell, hall);
-      // Offset table slightly toward the outer aisle so walking lanes stay clear
       const offsetX = wp.x < 0 ? -0.22 : 0.22;
       const tx = wp.x + offsetX;
       const tz = wp.z;
@@ -524,7 +564,7 @@ export function Club({
       tableTops.setMatrixAt(idx, _m4);
       _m4.makeTranslation(tx, 0.36, tz);
       tableLegs.setMatrixAt(idx, _m4);
-      _m4.makeTranslation(tx, 0.87, tz);
+      _m4.makeTranslation(tx, 0.88, tz);
       tableLamps.setMatrixAt(idx, _m4);
 
       const gMesh = new THREE.Mesh(glowPlaneGeo, tableGlowMat);
@@ -537,49 +577,40 @@ export function Club({
     tableLamps.instanceMatrix.needsUpdate = true;
     scene.add(tableTops, tableLegs, tableLamps);
 
-    // --- Wooden Columns & Open-Frame Palm-Leaf Ceiling Rafters ---
-    const colGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.18, 2.95, 12));
-    const colCoords = [
-      [-6.0, -4.8], [6.0, -4.8],
-      [-6.0, 2.8], [6.0, 2.8],
-    ];
-    for (const [cx, cz] of colCoords) {
+    // --- Back-Edge Wooden Columns & North-Only Palm Eave (never blocks bar or people!) ---
+    const colGeo = trackGeo(new THREE.CylinderGeometry(0.15, 0.17, 2.75, 12));
+    for (const [cx, cz] of [[-6.0, -4.8], [6.0, -4.8]]) {
       const col = new THREE.Mesh(colGeo, woodMat);
-      col.position.set(cx, 1.48, cz);
+      col.position.set(cx, 1.38, cz);
       col.castShadow = true;
       scene.add(col);
     }
 
-    // Open-frame rafters spanning perimeter eaves (center stays open so camera sees clearly inside!)
-    const beamMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0x5c3c27, roughness: 0.75 }));
-    for (const rz of [-halfD + 0.8, halfD - 0.8]) {
-      const rafter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(hallW, 0.14, 0.16)), beamMat);
-      rafter.position.set(0, 2.92, rz);
-      scene.add(rafter);
-    }
+    const beamMat = trackMat(new THREE.MeshStandardMaterial({ map: sharedTex.wood, color: 0x6e4a32, roughness: 0.72 }));
+    const northRafter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(hallW, 0.12, 0.14)), beamMat);
+    northRafter.position.set(0, 2.72, -halfD + 0.55);
+    scene.add(northRafter);
     const thatchMat = trackMat(
       new THREE.MeshBasicMaterial({
         map: palmTex,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.52,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
     );
-    // Subtle translucent palm-frond border strips along north & south eaves only
-    for (const rz of [-halfD + 0.55, halfD - 0.55]) {
-      const strip = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(hallW - 0.6, 1.25)), thatchMat);
-      strip.rotation.x = -Math.PI / 2;
-      strip.position.set(0, 2.98, rz);
-      scene.add(strip);
-    }
+    const northStrip = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(hallW - 0.8, 0.95)), thatchMat);
+    northStrip.rotation.x = -Math.PI / 2;
+    northStrip.position.set(0, 2.78, -halfD + 0.48);
+    scene.add(northStrip);
 
-    // --- 4 Real Exit Doors + Glowing EXIT Signs + Sound-Wave Beacons ---
+    // --- 4 Real Exit Doors + Overhead EXIT Signs + Optional Talking-Exit Sound Waves ---
     interface ExitVisual {
       id: string;
       cell: number;
       point: { x: number; z: number };
       signMat: THREE.MeshBasicMaterial;
+      glowMesh: THREE.Mesh;
       glowMat: THREE.MeshBasicMaterial;
       waveMeshes: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[];
     }
@@ -592,25 +623,25 @@ export function Club({
       const signMat = trackMat(new THREE.MeshBasicMaterial({ map: exitGreenTex, side: THREE.DoubleSide }));
       const sign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.45, 0.52)), signMat);
 
-      // Doorway frame posts & overhead sign
       const frameGroup = new THREE.Group();
       frameGroup.position.set(dp.x, 0, dp.z);
       if (exit.side === 'east') frameGroup.rotation.y = -Math.PI / 2;
       else if (exit.side === 'west') frameGroup.rotation.y = Math.PI / 2;
       else if (exit.side === 'south') frameGroup.rotation.y = Math.PI;
 
-      const postGeo = trackGeo(new THREE.BoxGeometry(0.1, 2.2, 0.28));
+      const postH = exit.side === 'south' ? 1.55 : 2.15;
+      const postGeo = trackGeo(new THREE.BoxGeometry(0.1, postH, 0.24));
       const postL = new THREE.Mesh(postGeo, darkMetalMat);
-      postL.position.set(-exit.width / 2, 1.1, 0);
+      postL.position.set(-exit.width / 2, postH / 2, 0);
       const postR = new THREE.Mesh(postGeo, darkMetalMat);
-      postR.position.set(exit.width / 2, 1.1, 0);
-      const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(exit.width + 0.24, 0.16, 0.3)), darkMetalMat);
-      lintel.position.set(0, 2.24, 0);
-      sign.position.set(0, 2.58, 0.08);
+      postR.position.set(exit.width / 2, postH / 2, 0);
+      const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(exit.width + 0.24, 0.14, 0.26)), darkMetalMat);
+      lintel.position.set(0, postH + 0.04, 0);
+      sign.position.set(0, postH + 0.36, 0.08);
       frameGroup.add(postL, postR, lintel, sign);
       scene.add(frameGroup);
 
-      // Floor beacon glow at the threshold
+      // Floor beacon glow (ONLY shown when talkingExits is true)
       const glowMat = trackMat(
         new THREE.MeshBasicMaterial({
           color: 0x3be057,
@@ -620,12 +651,12 @@ export function Club({
           depthWrite: false,
         }),
       );
-      const glow = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.85, 24)), glowMat);
-      glow.rotation.x = -Math.PI / 2;
-      glow.position.set(dp.x, 0.032, dp.z);
-      scene.add(glow);
+      const glowMesh = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.85, 24)), glowMat);
+      glowMesh.rotation.x = -Math.PI / 2;
+      glowMesh.position.set(dp.x, 0.032, dp.z);
+      scene.add(glowMesh);
 
-      // Concentric expanding locating sound rings during an alarm
+      // Concentric expanding sound rings (ONLY shown when talkingExits is true and alarm is active)
       const waveMeshes: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
       for (let w = 0; w < 2; w++) {
         const wMat = trackMat(
@@ -644,10 +675,10 @@ export function Club({
         waveMeshes.push({ mesh: wMesh, mat: wMat });
       }
 
-      exitVisuals.push({ id: exit.id, cell: exit.cell, point: dp, signMat, glowMat, waveMeshes });
+      exitVisuals.push({ id: exit.id, cell: exit.cell, point: dp, signMat, glowMesh, glowMat, waveMeshes });
     }
 
-    // --- Fire & Smoke Pool (flames + embers + 1 InstancedMesh smoke cloud) ---
+    // --- Fire & Smoke Pool (flames + glow + 1 InstancedMesh smoke cloud) ---
     const MAX_FIRE_CELLS = 16;
     const flameGeo = trackGeo(new THREE.PlaneGeometry(1.5, 1.5, 4, 6));
     flameGeo.translate(0, 0.72, 0);
@@ -691,11 +722,10 @@ export function Club({
       fireUnits.push({ group: g, mat: fMat, glow, glowMat });
     }
 
-    const fireLight = new THREE.PointLight(0xff6b1a, 0, 11, 1.6);
+    const fireLight = new THREE.PointLight(0xff6b1a, 0, 12, 1.5);
     fireLight.position.set(0, 1.4, 0);
     scene.add(fireLight);
 
-    // Instanced billboard smoke puffs (1 draw call!)
     const PUFFS_PER_CELL = 5;
     const MAX_PUFFS = MAX_FIRE_CELLS * PUFFS_PER_CELL;
     const puffMesh = new THREE.InstancedMesh(
@@ -704,7 +734,7 @@ export function Club({
         new THREE.MeshBasicMaterial({
           map: sharedTex.smokeCloud,
           transparent: true,
-          opacity: 0.62,
+          opacity: 0.58,
           depthWrite: false,
         }),
       ),
@@ -714,42 +744,96 @@ export function Club({
     puffMesh.visible = false;
     scene.add(puffMesh);
 
-    // --- Detailed Blind Guest + Detailed Staff + Instanced Crowd (~80 figures in 3 draw calls!) ---
-    const blindRig: PersonRig = createPerson({ role: 'blind', castShadow: false });
+    // --- Unmistakable Blind Guest + Detailed Staff + 7-Part Articulated Instanced Crowd ---
+    const blindRig: PersonRig = createPerson({
+      role: 'blind',
+      shirtColor: 0xe6f7ed,
+      pantsColor: 0x1e2c3a,
+      longHair: true,
+      castShadow: false,
+    });
     const staffRig: PersonRig = createPerson({ role: 'staff', castShadow: false });
     scene.add(blindRig.root, staffRig.root);
 
-    const torsoGeo = trackGeo(new THREE.CapsuleGeometry(0.15, 0.34, 4, 8));
-    const legsGeo = trackGeo(new THREE.CylinderGeometry(0.12, 0.1, 0.68, 8));
-    const headGeo = trackGeo(new THREE.SphereGeometry(0.125, 10, 8));
-    const instTorsoMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0.04 }));
-    const instLegsMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x252c33, roughness: 0.88 }));
-    const instHeadMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.72 }));
+    // Extra crisp bright floor halo around the blind guest so she is effortless to spot on both sides
+    const blindOuterHaloMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x5ef278,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const blindOuterHalo = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.56, 0.72, 32)), blindOuterHaloMat);
+    blindOuterHalo.rotation.x = -Math.PI / 2;
+    blindOuterHalo.position.y = 0.048;
+    blindRig.root.add(blindOuterHalo);
 
-    const crowdTorsos = new THREE.InstancedMesh(torsoGeo, instTorsoMat, maxInstancedCrowd);
-    const crowdLegs = new THREE.InstancedMesh(legsGeo, instLegsMat, maxInstancedCrowd);
+    // 7-part instanced crowd (head, hair cap, torso, left arm, right arm, left leg, right leg)
+    const headGeo = trackGeo(new THREE.SphereGeometry(0.118, 10, 8));
+    const hairGeo = trackGeo(new THREE.SphereGeometry(0.125, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.65));
+    const torsoGeo = trackGeo(new THREE.CapsuleGeometry(0.135, 0.28, 4, 8));
+    const armGeo = trackGeo(new THREE.CapsuleGeometry(0.038, 0.36, 4, 6));
+    armGeo.translate(0, -0.18, 0); // pivot at shoulder
+    const legGeo = trackGeo(new THREE.CapsuleGeometry(0.052, 0.56, 4, 6));
+    legGeo.translate(0, -0.32, 0); // pivot at hip
+
+    const instHeadMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.68 }));
+    const instHairMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.85 }));
+    const instTorsoMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.04 }));
+    const instArmMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.74 }));
+    const instLegMat = trackMat(new THREE.MeshStandardMaterial({ roughness: 0.86 }));
+
     const crowdHeads = new THREE.InstancedMesh(headGeo, instHeadMat, maxInstancedCrowd);
-    crowdTorsos.frustumCulled = false;
-    crowdLegs.frustumCulled = false;
-    crowdHeads.frustumCulled = false;
-    scene.add(crowdTorsos, crowdLegs, crowdHeads);
+    const crowdHair = new THREE.InstancedMesh(hairGeo, instHairMat, maxInstancedCrowd);
+    const crowdTorsos = new THREE.InstancedMesh(torsoGeo, instTorsoMat, maxInstancedCrowd);
+    const crowdLeftArms = new THREE.InstancedMesh(armGeo, instArmMat, maxInstancedCrowd);
+    const crowdRightArms = new THREE.InstancedMesh(armGeo, instArmMat, maxInstancedCrowd);
+    const crowdLeftLegs = new THREE.InstancedMesh(legGeo, instLegMat, maxInstancedCrowd);
+    const crowdRightLegs = new THREE.InstancedMesh(legGeo, instLegMat, maxInstancedCrowd);
 
-    // Ambient calm population for Home hero / Desk when live agents are not passed
+    const allCrowdMeshes = [
+      crowdHeads,
+      crowdHair,
+      crowdTorsos,
+      crowdLeftArms,
+      crowdRightArms,
+      crowdLeftLegs,
+      crowdRightLegs,
+    ];
+    for (const m of allCrowdMeshes) {
+      m.frustumCulled = false;
+      scene.add(m);
+    }
+
     const ambientPop = createSeededPopulation(maxInstancedCrowd, 202604, hall);
 
-    // Pre-assign per-instance colors
+    // Pre-assign per-instance colors for varied skin, hair, shirts, and pants
     for (let i = 0; i < maxInstancedCrowd; i++) {
-      _col.setHex(CROWD_SHIRTS[i % CROWD_SHIRTS.length]);
+      const shirtHex = CROWD_SHIRTS[i % CROWD_SHIRTS.length];
+      const skinHex = CROWD_SKINS[i % CROWD_SKINS.length];
+      const hairHex = CROWD_HAIR[(i * 3 + 1) % CROWD_HAIR.length];
+      const pantsHex = CROWD_PANTS[i % CROWD_PANTS.length];
+      _col.setHex(shirtHex);
       crowdTorsos.setColorAt(i, _col);
-      _col.setHex(CROWD_SKINS[i % CROWD_SKINS.length]);
+      crowdLeftArms.setColorAt(i, _col);
+      crowdRightArms.setColorAt(i, _col);
+      _col.setHex(skinHex);
       crowdHeads.setColorAt(i, _col);
+      _col.setHex(hairHex);
+      crowdHair.setColorAt(i, _col);
+      _col.setHex(pantsHex);
+      crowdLeftLegs.setColorAt(i, _col);
+      crowdRightLegs.setColorAt(i, _col);
     }
-    if (crowdTorsos.instanceColor) crowdTorsos.instanceColor.needsUpdate = true;
-    if (crowdHeads.instanceColor) crowdHeads.instanceColor.needsUpdate = true;
+    for (const m of allCrowdMeshes) {
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
 
-    // --- Orbit & Zoom Controls (Whole-club view) ---
+    // --- Orbit & Zoom Controls (Closer whole-club framing) ---
     let yaw = 0.0;
-    let pitch = 0.86;
+    let pitch = 0.78;
     let zoom = 1.0;
     let dragging = false;
     let pointerDownPos = { x: 0, y: 0 };
@@ -799,7 +883,7 @@ export function Club({
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      zoom = Math.max(0.68, Math.min(1.5, zoom + e.deltaY * 0.0008));
+      zoom = Math.max(0.68, Math.min(1.45, zoom + e.deltaY * 0.0008));
     };
 
     const dom = renderer.domElement;
@@ -829,10 +913,21 @@ export function Club({
     let rafId = 0;
     let prevMs = performance.now();
     let elapsed = 0;
-    const camPos = new THREE.Vector3(0, 17, 17);
+    const camPos = new THREE.Vector3(0, 14, 15);
     const camLook = new THREE.Vector3(0, 0.3, 0);
     const wantPos = new THREE.Vector3();
     const wantLook = new THREE.Vector3();
+
+    const setZeroAll = (idx: number) => {
+      _m4.makeScale(0, 0, 0);
+      crowdHeads.setMatrixAt(idx, _m4);
+      crowdHair.setMatrixAt(idx, _m4);
+      crowdTorsos.setMatrixAt(idx, _m4);
+      crowdLeftArms.setMatrixAt(idx, _m4);
+      crowdRightArms.setMatrixAt(idx, _m4);
+      crowdLeftLegs.setMatrixAt(idx, _m4);
+      crowdRightLegs.setMatrixAt(idx, _m4);
+    };
 
     const renderFrame = (nowMs: number) => {
       rafId = requestAnimationFrame(renderFrame);
@@ -846,40 +941,77 @@ export function Club({
 
       const cur = propsRef.current;
 
-      // Autoplay cycles calm club (0..8s) -> alarm with glowing green exit waves (8..15s)
+      // Autoplay cycles 4 s party -> alarm with glowing green exit waves (4..15 s)
       const autoPhase = cur.autoplay ? elapsed % 15 : 0;
       const activeSmoke = cur.autoplay
-        ? autoPhase >= 7.5
-          ? clubDemoSmokeAt(autoPhase >= 11 ? 13 : 2, cur.hall)
+        ? autoPhase >= 4.0
+          ? clubDemoSmokeAt(autoPhase >= 10.5 ? 13 : 2, cur.hall)
           : []
         : cur.smoke;
       const closedSet = new Set(cur.closedExits ?? []);
       const smokeSet = new Set(activeSmoke);
       const alarm = activeSmoke.length > 0;
+      const isParty = cur.partyPhase !== undefined ? cur.partyPhase : !alarm;
+      const showTalking = cur.talkingExits !== false;
 
-      // Club DJ beams & dance floor dim when alarm sounds ("Music off. Fire.")
-      danceMat.emissiveIntensity = alarm ? 0.14 : reducedMotion ? 0.5 : 0.45 + 0.18 * Math.sin(elapsed * 3.1);
-      stageLight.intensity = alarm ? 0.4 : 2.3;
-      barWarmLight.intensity = alarm ? 0.85 : 2.2;
-      for (const b of beamCones) {
-        b.pivot.visible = !alarm;
-        if (!alarm && !reducedMotion) {
-          b.pivot.rotation.z = Math.sin(elapsed * 0.9 + b.phase) * 0.52;
-          b.pivot.rotation.x = 0.58 + Math.cos(elapsed * 0.7 + b.phase) * 0.18;
+      // Party lights move before fire; when fire starts, party lights stop and room lights come on!
+      if (isParty) {
+        hemi.intensity = 1.48;
+        keyLight.intensity = 1.45;
+        barWarmLight.intensity = 4.6;
+        roomEmergencyLight.intensity = 0.4;
+        danceMat.emissiveIntensity = reducedMotion ? 0.68 : 0.62 + 0.22 * Math.sin(elapsed * 3.4);
+
+        const tP = reducedMotion ? 0.4 : elapsed;
+        partyLightA.intensity = 5.2;
+        partyLightA.position.set(Math.sin(tP * 1.35) * 4.5, 2.7, -1.2 + Math.cos(tP * 1.1) * 2.2);
+        partyLightB.intensity = 5.2;
+        partyLightB.position.set(Math.cos(tP * 1.15) * 4.5, 2.7, -0.6 + Math.sin(tP * 1.4) * 2.2);
+
+        for (let i = 0; i < beamCones.length; i++) {
+          const b = beamCones[i];
+          b.pivot.visible = true;
+          if (!reducedMotion) {
+            b.pivot.rotation.z = Math.sin(elapsed * 1.2 + b.phase) * 0.62;
+            b.pivot.rotation.x = 0.56 + Math.cos(elapsed * 0.95 + b.phase) * 0.22;
+          }
         }
+        for (const p of partyPools) {
+          p.mesh.visible = true;
+          if (!reducedMotion) {
+            p.mesh.position.x = Math.sin(elapsed * 1.05 + p.phase) * 4.4;
+            p.mesh.position.z = -1.0 + Math.cos(elapsed * 0.85 + p.phase) * 2.6;
+          }
+        }
+      } else {
+        // Fire active: party lights off, bright white/warm room lights ON!
+        hemi.intensity = 2.05;
+        keyLight.intensity = 2.1;
+        barWarmLight.intensity = 3.2;
+        roomEmergencyLight.intensity = 4.8;
+        danceMat.emissiveIntensity = 0.16;
+        partyLightA.intensity = 0;
+        partyLightB.intensity = 0;
+        for (const b of beamCones) b.pivot.visible = false;
+        for (const p of partyPools) p.mesh.visible = false;
       }
 
-      // Update Exit signs & green locating sound waves
+      // Update Exit signs & optional SoundHalo talking-exit waves
       for (const ev of exitVisuals) {
         const blocked = closedSet.has(ev.id) || smokeSet.has(ev.cell);
         ev.signMat.map = blocked ? exitRedTex : exitGreenTex;
         ev.signMat.needsUpdate = true;
-        ev.glowMat.color.setHex(blocked ? 0xef4444 : 0x32e054);
-        ev.glowMat.opacity = alarm ? (blocked ? 0.55 : 0.7) : 0.28;
+
+        // Without SoundHalo: plain exit signs only, no floor beacon glow and no green sound rings
+        ev.glowMesh.visible = showTalking;
+        if (showTalking) {
+          ev.glowMat.color.setHex(blocked ? 0xef4444 : 0x32e054);
+          ev.glowMat.opacity = alarm ? (blocked ? 0.55 : 0.72) : 0.25;
+        }
 
         for (let w = 0; w < ev.waveMeshes.length; w++) {
           const wm = ev.waveMeshes[w];
-          const showWave = alarm && !blocked;
+          const showWave = showTalking && alarm && !blocked;
           wm.mesh.visible = showWave;
           if (showWave) {
             const u = reducedMotion ? (w + 1) / 3 : ((elapsed * 0.65 + w * 0.5) % 1);
@@ -946,7 +1078,7 @@ export function Club({
       if (blindAgent && blindAgent.exitedAt === null) {
         blindRig.root.visible = true;
         const targetEv = exitVisuals.find((e) => e.id === blindAgent.targetExitId);
-        const moving = Math.hypot(blindAgent.vx, blindAgent.vz) > 0.08;
+        const moving = !isParty && Math.hypot(blindAgent.vx, blindAgent.vz) > 0.08;
         blindRig.applyPose({
           pose: moving ? 'walking' : alarm ? 'listening' : 'standing',
           x: blindAgent.x,
@@ -954,18 +1086,20 @@ export function Club({
           yaw: blindAgent.yaw,
           walkDistance: blindAgent.walkDistance,
           time: elapsed,
-          soundOrigin: alarm && targetEv ? targetEv.point : null,
-          haloColor: 0x5be050,
+          soundOrigin: showTalking && alarm && targetEv ? targetEv.point : null,
+          haloColor: 0x5ef278,
           showHalo: true,
           reducedMotion,
         });
+        const pScale = reducedMotion ? 1 : 0.94 + 0.14 * Math.sin(elapsed * 3.4);
+        blindOuterHalo.scale.set(pScale, pScale, 1);
       } else {
         blindRig.root.visible = false;
       }
 
       if (staffAgent && staffAgent.exitedAt === null) {
         staffRig.root.visible = true;
-        const moving = Math.hypot(staffAgent.vx, staffAgent.vz) > 0.08;
+        const moving = !isParty && Math.hypot(staffAgent.vx, staffAgent.vz) > 0.08;
         staffRig.applyPose({
           pose: moving ? 'walking' : 'standing',
           x: staffAgent.x,
@@ -981,76 +1115,149 @@ export function Club({
         staffRig.root.visible = false;
       }
 
-      // Update instanced crowd figures (skip agents 0 & 1 which use detailed PersonRig)
+      // Update 7-part articulated crowd figures (distinct heads, hair, torsos, swinging arms & legs)
       let instIdx = 0;
       for (let i = 2; i < list.length && instIdx < maxInstancedCrowd; i++) {
         const a = list[i];
         if (a.exitedAt !== null) {
-          _m4.makeScale(0, 0, 0);
-          crowdTorsos.setMatrixAt(instIdx, _m4);
-          crowdLegs.setMatrixAt(instIdx, _m4);
-          crowdHeads.setMatrixAt(instIdx, _m4);
-          instIdx++;
+          setZeroAll(instIdx++);
           continue;
         }
         const hs = a.heightScale;
-        const moving = Math.hypot(a.vx, a.vz) > 0.08;
+        const bw = a.bodyWidth ?? 1.0;
+        const moving = !isParty && Math.hypot(a.vx, a.vz) > 0.08;
+        const seatedParty = isParty && a.atTable;
+        const stride = reducedMotion ? 0 : moving ? Math.sin(a.walkDistance * 5.6 + a.phase) : 0;
+
         const bob = reducedMotion
           ? 0
           : moving
-            ? Math.abs(Math.sin(a.walkDistance * 5.0)) * 0.055
-            : !alarm
-              ? Math.abs(Math.sin(elapsed * 3.8 + a.phase)) * 0.07
+            ? Math.abs(Math.cos(a.walkDistance * 5.6 + a.phase)) * 0.055
+            : isParty && !seatedParty
+              ? Math.abs(Math.sin(elapsed * 4.4 + a.phase)) * 0.08
               : 0;
-        const sway = !reducedMotion && !moving && !alarm ? Math.sin(elapsed * 2.2 + a.phase) * 0.14 : 0;
+        const sway =
+          !reducedMotion && isParty && !seatedParty
+            ? Math.sin(elapsed * 2.6 + a.phase) * 0.22
+            : 0;
 
-        _euler.set(0, a.yaw + sway, 0);
-        _quat.setFromEuler(_euler);
+        const seatDrop = seatedParty ? 0.26 : 0;
+        const yawEff = a.yaw + sway;
+        _euler.set(0, yawEff, 0);
+        _baseQuat.setFromEuler(_euler);
 
-        // Legs
-        _pos.set(a.x, 0.34 * hs, a.z);
-        _scale.set(1, hs, 1);
-        _m4.compose(_pos, _quat, _scale);
-        crowdLegs.setMatrixAt(instIdx, _m4);
+        const hipY = (0.76 - seatDrop + bob) * hs;
+        const torsoY = (1.03 - seatDrop + bob) * hs;
+        const shoulderY = (1.22 - seatDrop + bob) * hs;
+        const headY = (1.45 - seatDrop + bob) * hs;
 
-        // Torso
-        _pos.set(a.x, (0.98 + bob) * hs, a.z);
-        _scale.set(1.05, hs, 0.78);
-        _m4.compose(_pos, _quat, _scale);
+        // Torso (varied width for distinct body shapes)
+        _pos.set(a.x, torsoY, a.z);
+        _scale.set(bw * 1.04, hs, bw * 0.74);
+        _m4.compose(_pos, _baseQuat, _scale);
         crowdTorsos.setMatrixAt(instIdx, _m4);
 
         // Head
-        _pos.set(a.x, (1.42 + bob) * hs, a.z);
-        _scale.set(0.95, 1.04, 0.96);
-        _m4.compose(_pos, _quat, _scale);
+        _pos.set(a.x, headY, a.z);
+        _scale.set(0.95 * hs, 1.04 * hs, 0.96 * hs);
+        _m4.compose(_pos, _baseQuat, _scale);
         crowdHeads.setMatrixAt(instIdx, _m4);
+
+        // Hair cap (varied height/volume per hairIndex)
+        const hairVol = 1.0 + ((a.hairIndex ?? 0) % 3) * 0.09;
+        _euler.set(-0.18, yawEff, 0);
+        _quat.setFromEuler(_euler);
+        _pos.set(a.x, headY + 0.025 * hs, a.z);
+        _scale.set(0.98 * hs, hairVol * hs, 1.04 * hs);
+        _m4.compose(_pos, _quat, _scale);
+        crowdHair.setMatrixAt(instIdx, _m4);
+
+        // Left & Right Legs (swing opposite each other when running; bent forward when seated at table)
+        const legSwingL = seatedParty ? -1.15 : moving ? stride * 0.65 : 0;
+        const legSwingR = seatedParty ? -1.15 : moving ? -stride * 0.65 : 0;
+        const hipOff = 0.095 * bw;
+
+        _offset.set(hipOff, 0, 0).applyQuaternion(_baseQuat);
+        _euler.set(legSwingL, 0, 0);
+        _localQuat.setFromEuler(_euler);
+        _quat.copy(_baseQuat).multiply(_localQuat);
+        _pos.set(a.x + _offset.x, hipY, a.z + _offset.z);
+        _scale.set(bw * 0.95, hs, bw * 0.95);
+        _m4.compose(_pos, _quat, _scale);
+        crowdLeftLegs.setMatrixAt(instIdx, _m4);
+
+        _offset.set(-hipOff, 0, 0).applyQuaternion(_baseQuat);
+        _euler.set(legSwingR, 0, 0);
+        _localQuat.setFromEuler(_euler);
+        _quat.copy(_baseQuat).multiply(_localQuat);
+        _pos.set(a.x + _offset.x, hipY, a.z + _offset.z);
+        _m4.compose(_pos, _quat, _scale);
+        crowdRightLegs.setMatrixAt(instIdx, _m4);
+
+        // Left & Right Arms (dance/raise drink in party, swing opposite legs when running)
+        const shOff = 0.18 * bw;
+        let armPitchL = 0.08;
+        let armPitchR = 0.08;
+        let armRollL = 0.12;
+        let armRollR = -0.12;
+        if (moving) {
+          armPitchL = -stride * 0.72;
+          armPitchR = stride * 0.72;
+        } else if (isParty && !reducedMotion) {
+          if (seatedParty) {
+            // Raise drink gently on right hand
+            armPitchR = -0.78 - 0.18 * Math.sin(elapsed * 2.2 + a.phase);
+            armPitchL = -0.25;
+          } else {
+            // Dance with arms moving rhythmically
+            const danceWave = Math.sin(elapsed * 4.4 + a.phase);
+            armPitchL = -1.15 + danceWave * 0.55;
+            armPitchR = -1.15 - danceWave * 0.55;
+            armRollL = 0.35;
+            armRollR = -0.35;
+          }
+        }
+
+        _offset.set(shOff, 0, 0).applyQuaternion(_baseQuat);
+        _euler.set(armPitchL, 0, armRollL);
+        _localQuat.setFromEuler(_euler);
+        _quat.copy(_baseQuat).multiply(_localQuat);
+        _pos.set(a.x + _offset.x, shoulderY, a.z + _offset.z);
+        _scale.set(bw * 0.92, hs, bw * 0.92);
+        _m4.compose(_pos, _quat, _scale);
+        crowdLeftArms.setMatrixAt(instIdx, _m4);
+
+        _offset.set(-shOff, 0, 0).applyQuaternion(_baseQuat);
+        _euler.set(armPitchR, 0, armRollR);
+        _localQuat.setFromEuler(_euler);
+        _quat.copy(_baseQuat).multiply(_localQuat);
+        _pos.set(a.x + _offset.x, shoulderY, a.z + _offset.z);
+        _m4.compose(_pos, _quat, _scale);
+        crowdRightArms.setMatrixAt(instIdx, _m4);
+
         instIdx++;
       }
       while (instIdx < maxInstancedCrowd) {
-        _m4.makeScale(0, 0, 0);
-        crowdTorsos.setMatrixAt(instIdx, _m4);
-        crowdLegs.setMatrixAt(instIdx, _m4);
-        crowdHeads.setMatrixAt(instIdx, _m4);
-        instIdx++;
+        setZeroAll(instIdx++);
       }
-      crowdTorsos.instanceMatrix.needsUpdate = true;
-      crowdLegs.instanceMatrix.needsUpdate = true;
-      crowdHeads.instanceMatrix.needsUpdate = true;
+      for (const m of allCrowdMeshes) {
+        m.instanceMatrix.needsUpdate = true;
+      }
 
-      // Camera framing: fits entire 20x14 m club cleanly at 390px and 1400px, or follows blind guest
+      // Closer camera framing: fills viewport cleanly at 390px and 1400px, or follows blind guest
       if (cur.cameraMode === 'blind' && blindAgent && blindAgent.exitedAt === null) {
         wantLook.set(blindAgent.x, 0.95, blindAgent.z);
-        wantPos.set(blindAgent.x + 2.6, 5.2, blindAgent.z + 5.6);
+        wantPos.set(blindAgent.x + 2.2, 4.4, blindAgent.z + 4.8);
       } else {
         const aspect = Math.max(0.55, camera.aspect);
         const vFovRad = (camera.fov * Math.PI) / 180;
         const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * aspect);
-        const needForW = (hallW * 0.62) / Math.tan(hFovRad / 2);
-        const needForD = (hallD * 0.68) / Math.tan(vFovRad / 2);
-        const dist = Math.max(needForW, needForD, 17) * zoom;
-        const autoYaw = cur.autoplay && !reducedMotion && !dragging ? Math.sin(elapsed * 0.16) * 0.24 : 0;
+        const needForW = (hallW * 0.53) / Math.tan(hFovRad / 2);
+        const needForD = (hallD * 0.56) / Math.tan(vFovRad / 2);
+        const dist = Math.max(needForW, needForD, 14.0) * zoom;
+        const autoYaw = cur.autoplay && !reducedMotion && !dragging ? Math.sin(elapsed * 0.16) * 0.22 : 0;
         const effYaw = yaw + autoYaw;
-        wantLook.set(0, 0.2, 0.3);
+        wantLook.set(0, 0.2, 0.25);
         wantPos.set(
           Math.sin(effYaw) * Math.cos(pitch) * dist,
           Math.sin(pitch) * dist,
@@ -1095,7 +1302,7 @@ export function Club({
   return (
     <div
       ref={hostRef}
-      className={`relative overflow-hidden rounded-xl bg-[#0f1311] touch-none select-none ${className}`}
+      className={`relative overflow-hidden rounded-xl bg-[#131816] touch-none select-none ${className}`}
     />
   );
 }

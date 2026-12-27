@@ -113,15 +113,60 @@ export function validateLayout(raw: unknown): LayoutValidation {
   return { ok: true, layout: { floor, top, bottom } };
 }
 
+export type GuestMode = 'see' | 'hear' | 'feel';
+export type ExitId = 'A' | 'B';
+export type HelpReason = 'fell_or_ill' | 'unsafe' | 'other';
+
+export const HELP_REASONS: Record<HelpReason, string> = {
+  fell_or_ill: 'I fell or feel ill',
+  unsafe: 'I feel unsafe',
+  other: 'Something else',
+};
+
+export interface HelpRequest {
+  id: string;
+  guestId: string;
+  room: string;
+  reason: HelpReason;
+  createdAt: number;
+  helper: string | null;
+}
+
+export interface RouteOptions {
+  noStairs?: boolean;
+  refuges?: readonly ExitId[];
+}
+
 export type Route =
-  | { kind: 'go'; exit: 'A' | 'B'; path: Zone[]; side: 'left' | 'right'; doors: number; steps: string[] }
+  | {
+      kind: 'go';
+      exit: ExitId;
+      path: Zone[];
+      side: 'left' | 'right';
+      doors: number;
+      waitAtRefuge?: boolean;
+      steps: string[];
+    }
   | { kind: 'stay'; steps: string[] };
 
 const STAY: Route = { kind: 'stay', steps: ['Stay in your room', 'Close the door', 'Put wet cloth along the gap', 'Go to the window and wait'] };
 
-/** Breadth-first search over sections with no smoke. No way through means stay, never a guess. */
-export function findRoute(room: string, smoke: Iterable<Zone>, layout: Layout = DEFAULT_LAYOUT): Route {
+/**
+ * Breadth-first search over sections with no smoke. No way through means stay, never a guess.
+ * Guests who cannot use stairs are never sent down stairs: they only go to a marked safe waiting
+ * place by stairs A or B if reachable without smoke, otherwise they stay in their room.
+ */
+export function findRoute(
+  room: string,
+  smoke: Iterable<Zone>,
+  layout: Layout = DEFAULT_LAYOUT,
+  opts?: RouteOptions,
+): Route {
   if (!isRoom(room, layout)) throw new Error('Unknown room');
+  const noStairs = Boolean(opts?.noStairs);
+  const allowedExits = noStairs ? new Set<ExitId>(opts?.refuges ?? []) : new Set<ExitId>(['A', 'B']);
+  if (allowedExits.size === 0) return STAY;
+
   const floorZones = zones(layout);
   const blocked = new Set(smoke);
   const { column, top } = roomPlace(room, layout);
@@ -130,7 +175,10 @@ export function findRoute(room: string, smoke: Iterable<Zone>, layout: Layout = 
   const queue = [column];
   while (queue.length) {
     const at = queue.shift() as number;
-    if (at === 0 || at === floorZones.length - 1) {
+    const isEnd = at === 0 || at === floorZones.length - 1;
+    if (isEnd) {
+      const exit: ExitId = at === 0 ? 'A' : 'B';
+      if (!allowedExits.has(exit)) continue;
       const indices: number[] = [];
       for (let n: number | null = at; n !== null; n = from.get(n) ?? null) indices.unshift(n);
       const path = indices.map((n) => floorZones[n]);
@@ -140,14 +188,20 @@ export function findRoute(room: string, smoke: Iterable<Zone>, layout: Layout = 
       for (let k = 1; k < indices.length - 1; k++) {
         if (row[indices[k] - 1]) doors += 1;
       }
-      const exit = right ? 'B' : 'A';
       return {
-        kind: 'go', exit, path, side: right === top ? 'left' : 'right', doors,
+        kind: 'go',
+        exit,
+        path,
+        side: right === top ? 'left' : 'right',
+        doors,
+        ...(noStairs ? { waitAtRefuge: true } : {}),
         steps: [
           // Facing the corridor from the top row, the map's right is the guest's left hand.
           `Turn ${right === top ? 'left' : 'right'} from your door`,
           ...(doors > 0 ? [`Pass ${doors} ${doors === 1 ? 'door' : 'doors'}`] : []),
-          `Stairs ${exit} straight ahead`,
+          noStairs
+            ? `Wait at the safe place by stairs ${exit}. Staff are coming.`
+            : `Stairs ${exit} straight ahead`,
         ],
       };
     }
@@ -161,8 +215,8 @@ export function findRoute(room: string, smoke: Iterable<Zone>, layout: Layout = 
 }
 
 /** Both exits for a room: first stairs A (with B blocked), then stairs B (with A blocked). */
-export function exitsFor(room: string, layout: Layout = DEFAULT_LAYOUT): [Route, Route] {
-  return [findRoute(room, ['B'], layout), findRoute(room, ['A'], layout)];
+export function exitsFor(room: string, layout: Layout = DEFAULT_LAYOUT, opts?: RouteOptions): [Route, Route] {
+  return [findRoute(room, ['B'], layout, opts), findRoute(room, ['A'], layout, opts)];
 }
 
 export const MAX_DUTY = 12;
@@ -185,14 +239,16 @@ export function routeSteps(r: Route, lang: Lang): string[] {
   return [
     `दरवाज़े से निकलकर ${r.side === 'left' ? 'बाएँ' : 'दाएँ'} मुड़ें`,
     ...(r.doors > 0 ? [`${r.doors} ${r.doors === 1 ? 'दरवाज़ा' : 'दरवाज़े'} पार करें`] : []),
-    `सामने सीढ़ी ${r.exit} है`,
+    r.waitAtRefuge
+      ? `सीढ़ी ${r.exit} के पास सुरक्षित स्थान पर रुकें। स्टाफ़ आ रहा है`
+      : `सामने सीढ़ी ${r.exit} है`,
   ];
 }
 
 export const spokenRoute = (r: Route, changed: boolean, lang: Lang = 'en'): string =>
   lang === 'hi' ? spokenHindi(r, changed) : `${changed ? 'Stop. The way has changed.' : r.kind === 'go' ? 'Fire. Leave now. Do not use the lift.' : 'Fire.'} ${
     r.kind === 'stay' ? 'There is no clear way out.' : ''
-  } ${r.steps.map((s) => `${s}.`).join(' ')}`.replace(/\s+/g, ' ');
+  } ${r.steps.map((s) => (s.endsWith('.') ? s : `${s}.`)).join(' ')}`.replace(/\s+/g, ' ');
 
 const spokenHindi = (r: Route, changed: boolean): string =>
   [
@@ -205,23 +261,40 @@ export type GuestStatus = 'ready' | 'alerted' | 'safe' | 'no_answer';
 export interface DrillReport {
   startedAt: number;
   endedAt: number;
-  rows: { room: string; mode: 'see' | 'hear'; seconds: number | null; helper: string | null }[];
+  rows: { room: string; mode: GuestMode; noStairs: boolean; seconds: number | null; helper: string | null }[];
 }
 export interface StaffView {
   layout: Layout;
   smoke: Zone[];
   duty: string[];
-  guests: { room: string; mode: 'see' | 'hear'; status: GuestStatus; online: boolean; route: Route | null; reported: boolean; helper: string | null; id: string; practised: boolean }[];
+  refuges: ExitId[];
+  helpRequests: HelpRequest[];
+  guests: {
+    room: string;
+    mode: GuestMode;
+    noStairs: boolean;
+    status: GuestStatus;
+    online: boolean;
+    route: Route | null;
+    reported: boolean;
+    helper: string | null;
+    id: string;
+    practised: boolean;
+  }[];
   log: { at: number; text: string }[];
   report: DrillReport | null;
 }
 export interface GuestView {
   layout: Layout;
   room: string;
+  mode: GuestMode;
+  noStairs: boolean;
+  refuges: ExitId[];
   alarm: boolean;
   safe: boolean;
   route: Route | null;
   deadline: number | null;
   helper: string | null;
+  help: HelpRequest | null;
   clearedAt: number | null;
 }

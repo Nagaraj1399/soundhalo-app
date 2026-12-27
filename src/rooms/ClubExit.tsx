@@ -229,7 +229,7 @@ export function ClubExit({ code, exitId }: { code: string; exitId: string }) {
         {view?.exitName ?? exitId}
       </h1>
       <p className="mt-2 text-sm text-slate-500">
-        {notFound ? 'Club code not active — check desk link.' : `${view?.hallName ?? 'Demo club'} · Quiet standby`}
+        {notFound ? 'Club code not active. Check the desk link.' : `${view?.hallName ?? 'Demo club'} · Quiet standby`}
       </p>
     </main>
   );

@@ -28,8 +28,14 @@ export interface CrowdAgent {
   exitedAt: number | null;
   /** Visual variety seeded identically across both runs */
   shirtIndex: number;
+  hairIndex: number;
+  bodyWidth: number;
   heightScale: number;
   phase: number;
+  /** Seeded 0..1 roll used against compliance in 'with' mode */
+  followRoll: number;
+  /** Spawned at a lounge table (used during the 4 s party before the fire) */
+  atTable: boolean;
   /** True while waiting in queue near a door */
   queued: boolean;
 }
@@ -50,6 +56,7 @@ export interface CrowdSnapshot {
 export interface CrowdSimulation {
   hall: Hall;
   mode: CrowdMode;
+  compliance: number;
   seed: number;
   time: number;
   smoke: number[];
@@ -149,8 +156,12 @@ export function createSeededPopulation(
     preferMain: true,
     exitedAt: null,
     shirtIndex: 0,
+    hairIndex: 0,
+    bodyWidth: 0.96,
     heightScale: 1.0,
     phase: 0,
+    followRoll: 0,
+    atTable: true,
     queued: false,
   });
 
@@ -170,8 +181,12 @@ export function createSeededPopulation(
     preferMain: false,
     exitedAt: null,
     shirtIndex: 1,
+    hairIndex: 1,
+    bodyWidth: 1.06,
     heightScale: 1.02,
     phase: 0.7,
+    followRoll: 0,
+    atTable: false,
     queued: false,
   });
 
@@ -213,8 +228,15 @@ export function createSeededPopulation(
       if (!overlap) break;
     }
 
+    const atTable = r >= 0.62 && r < 0.84;
     const maxSpeed = 1.15 + rng() * 0.42; // 1.15 .. 1.57 m/s realistic brisk walk
     const preferMain = rng() < 0.75; // 75% head for the Main door they entered by in 'without' mode
+    const shirtIndex = Math.floor(rng() * 8);
+    const heightScale = 0.92 + rng() * 0.16;
+    const phase = rng() * Math.PI * 2;
+    const hairIndex = Math.floor(rng() * 6);
+    const bodyWidth = 0.88 + rng() * 0.28;
+    const followRoll = rng();
     agents.push({
       id: i,
       role: 'guest',
@@ -228,9 +250,13 @@ export function createSeededPopulation(
       targetExitId: null,
       preferMain,
       exitedAt: null,
-      shirtIndex: Math.floor(rng() * 8),
-      heightScale: 0.92 + rng() * 0.16,
-      phase: rng() * Math.PI * 2,
+      shirtIndex,
+      hairIndex,
+      bodyWidth,
+      heightScale,
+      phase,
+      followRoll,
+      atTable,
       queued: false,
     });
   }
@@ -251,12 +277,43 @@ function rebuildFieldsAndTargets(sim: CrowdSimulation): void {
   const openExitIds = [...sim.fields.keys()];
   const mainOpen = sim.fields.has('main');
 
+  const assignWithoutRule = (a: CrowdAgent) => {
+    let cell = worldToCell(a.x, a.z, sim.hall);
+    if (smokeSet.has(cell) || sim.hall.cells[cell] !== 'floor') {
+      cell = nearestClearFloorCell(a.x, a.z, smokeSet, sim.hall);
+    }
+    if (a.preferMain && mainOpen) {
+      const mf = sim.fields.get('main');
+      if (mf && mf.dist[cell] >= 0) {
+        a.targetExitId = 'main';
+        return;
+      }
+    }
+    const nearest = hallRoute(cell, sim.smoke, sim.closedExits, sim.hall);
+    if (nearest.kind === 'go') {
+      a.targetExitId = nearest.exitId;
+    } else if (openExitIds.length > 0) {
+      a.targetExitId = openExitIds[0];
+    } else {
+      a.targetExitId = null;
+    }
+  };
+
   if (sim.mode === 'with') {
-    // Count active people per cell and run balanced assignExits
+    // Fraction `sim.compliance` follow SoundHalo's balanced exit sound;
+    // the rest behave identically to the 'without' run.
     const peopleByCell = new Map<number, CrowdAgent[]>();
     const countsByCell = new Map<number, number>();
     for (const a of sim.agents) {
       if (a.exitedAt !== null) continue;
+      const follows =
+        a.role === 'blind' || a.role === 'staff'
+          ? sim.compliance > 0
+          : a.followRoll < sim.compliance;
+      if (!follows) {
+        assignWithoutRule(a);
+        continue;
+      }
       let cell = worldToCell(a.x, a.z, sim.hall);
       if (smokeSet.has(cell) || sim.hall.cells[cell] !== 'floor') {
         cell = nearestClearFloorCell(a.x, a.z, smokeSet, sim.hall);
@@ -291,28 +348,7 @@ function rebuildFieldsAndTargets(sim: CrowdSimulation): void {
   // 25% pick the nearest open exit without load balancing.
   for (const a of sim.agents) {
     if (a.exitedAt !== null) continue;
-    let cell = worldToCell(a.x, a.z, sim.hall);
-    if (smokeSet.has(cell) || sim.hall.cells[cell] !== 'floor') {
-      cell = nearestClearFloorCell(a.x, a.z, smokeSet, sim.hall);
-    }
-
-    if (a.preferMain && mainOpen) {
-      const mf = sim.fields.get('main');
-      if (mf && mf.dist[cell] >= 0) {
-        a.targetExitId = 'main';
-        continue;
-      }
-    }
-
-    const nearest = hallRoute(cell, sim.smoke, sim.closedExits, sim.hall);
-    if (nearest.kind === 'go') {
-      a.targetExitId = nearest.exitId;
-    } else if (openExitIds.length > 0) {
-      // Fallback only if cell was clipped inside smoke edge: nearest open exit to closest clear cell
-      a.targetExitId = openExitIds[0];
-    } else {
-      a.targetExitId = null;
-    }
+    assignWithoutRule(a);
   }
 }
 
@@ -333,12 +369,13 @@ function nearestClearFloorCell(x: number, z: number, smokeSet: ReadonlySet<numbe
 
 export function createCrowdSimulation(
   mode: CrowdMode,
-  opts?: { count?: number; seed?: number; hall?: Hall; closedExits?: string[] },
+  opts?: { count?: number; seed?: number; hall?: Hall; closedExits?: string[]; compliance?: number },
 ): CrowdSimulation {
   const hall = opts?.hall ?? DEFAULT_HALL;
   const seed = opts?.seed ?? 202604;
   const count = opts?.count ?? 80;
   const closedExits = [...(opts?.closedExits ?? [])];
+  const compliance = Math.max(0, Math.min(1, opts?.compliance ?? 1));
   const smoke = clubDemoSmokeAt(0, hall);
 
   const doorCooldown: Record<string, number> = {};
@@ -351,6 +388,7 @@ export function createCrowdSimulation(
   const sim: CrowdSimulation = {
     hall,
     mode,
+    compliance,
     seed,
     time: 0,
     smoke,
@@ -660,7 +698,7 @@ export function snapshotCrowd(sim: CrowdSimulation): CrowdSnapshot {
 /** Runs a complete simulation until everyone is out or `maxSeconds` elapses. */
 export function runFullSimulation(
   mode: CrowdMode,
-  opts?: { count?: number; seed?: number; hall?: Hall; maxSeconds?: number },
+  opts?: { count?: number; seed?: number; hall?: Hall; maxSeconds?: number; compliance?: number },
 ): CrowdSnapshot {
   const sim = createCrowdSimulation(mode, opts);
   const maxSeconds = opts?.maxSeconds ?? 180;
@@ -668,4 +706,12 @@ export function runFullSimulation(
     stepCrowd(sim, 0.25);
   }
   return snapshotCrowd(sim);
+}
+
+/** Exact median of a non-empty numeric array. */
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }

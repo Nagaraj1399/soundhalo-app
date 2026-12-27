@@ -152,7 +152,7 @@ export function ClubDesk() {
           <div className="space-y-3">
             <div className="flex items-baseline justify-between gap-2">
               <h1 className="font-display text-2xl font-bold text-white">
-                {view?.alarm ? 'Alarm active — open exits are calling' : 'Tap any floor square to mark smoke'}
+                {view?.alarm ? 'Alarm active. Open exits are calling.' : 'Tap any floor square to mark smoke'}
               </h1>
               <span className="text-xs text-slate-400">Drag to turn · scroll to zoom</span>
             </div>
