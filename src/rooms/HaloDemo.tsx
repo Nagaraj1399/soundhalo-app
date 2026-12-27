@@ -117,11 +117,11 @@ export function HaloDemo() {
     };
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      const dt = Math.min(0.08, Math.max(0, (now - prev) / 1000));
+      const dt = Math.min(0.3, Math.max(0, (now - prev) / 1000));
       prev = now;
       const S = sim.current;
       // Fixed steps, so the same fire gives the same seconds on every computer
-      debt = Math.min(0.3, debt + dt * PACE);
+      debt = Math.min(0.5, debt + dt * PACE);
       while (debt >= 0.05) {
         debt -= 0.05;
         followMarks(S);
