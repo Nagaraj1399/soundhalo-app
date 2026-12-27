@@ -6,9 +6,9 @@
 
 ## Try it in one minute
 
-1. Open the app and press **Watch a live drill**, then **Play the drill**.
-2. Watch the 3D hotel as smoke starts at stairs A, spreads to block room 209's new way, room 203 marks safe, and the drill report appears at 24 seconds—or press any stairs or corridor section by hand.
-3. Or press **Walk it by sound** on the home screen to put on earphones and walk room 209 to stairs A and stairs B by spatial audio.
+1. Open the app and press **Watch the escape** to watch the 34-second night escape story (`/?story`) with Play, Pause, Restart, captions, and optional spatial sound.
+2. Or press **Try the live drill** (`/?demo`), then **Play the drill**, and switch between **Whole floor** and **Follow the guest** as real guests get out of bed, open their doors, reroute around smoke, wait by the window, or reach safety.
+3. Or open **Walk it by sound** to put on earphones and walk room 209 to stairs A and stairs B by spatial audio.
 
 ## What it does
 
@@ -20,7 +20,8 @@
 | Smoke on the way | One tap gives another way (chime shifts to new side) or "Stay inside" (chime stops) | Same tap, updated on screen |
 | Help | Automatic helper assigned when smoke starts, spoken aloud | "Ravi is coming to help you" (auto-assigned if told to stay, or sent manually) |
 
-- **Live 3D hotel (`src/twin/Twin.tsx`):** built directly from the hotel's corridor layout using Three.js (loaded lazily). Waist-height warm off-white walls with door gaps, room numbers on the floor, stairs A and B blocks, warm lamp light in occupied rooms, billowing amber-lit smoke clouds, an animated green floor route with flowing light, and pulsing status halos for each guest. Falls back cleanly to the 2D floor map if WebGL is missing, pauses when off-screen, respects `prefers-reduced-motion`, and keeps full keyboard and screen-reader buttons.
+- **Live 3D hotel (`src/twin/`):** built directly from the hotel's corridor layout using Three.js (loaded lazily) with shared geometry and instancing (under 150 draw calls, 2 shadow lights). Every room has a bed with white sheets, pillow, and coloured runner, a bedside table with warm lamp and phone, wardrobe, carpet, moonlight window, hinged wooden door, and door number plate. The corridor includes a patterned carpet runner, wall lamps that dim in smoke, wooden handrails, round red fire alarm boxes, rotating red alarm lights, and green running-man EXIT signs over stairs A and B. Burning zones show animated multi-layered shader flames, rising embers, flickering wall light, charred soot, and a spreading dark-grey ceiling smoke layer that dies down over 3 seconds when cleared. Articulated adults in night clothes (dark glasses + sweeping white cane for blind guests) and uniformed staff with torch and breathing mask animate naturally across poses and never walk through smoke. Falls back cleanly to the 2D floor map if WebGL is missing, pauses when off-screen, respects `prefers-reduced-motion`, and keeps full keyboard and screen-reader buttons.
+- **Escape story (`/?story`, `src/twin/story.ts`):** a 34-second deterministic timeline driven by the real route engine, looping muted in the high overview on the home hero and playable full-screen with cinematic camera moves, Play/Pause/Restart, real text captions, and optional panned audio + speech.
 - **Walk it by sound (`src/lib/soundway.ts`, `src/shared/walk.ts`):** before a fire, guests start at their room door facing the corridor and move using three large buttons or arrow keys (Turn left, Step forward, Turn right). Web Audio `PannerNode` (HRTF) places a soft two-note exit chime, wooden door ticks on the true left or right side, footsteps, and a low wall thud in 3D space relative to the way the guest faces, while speaking short facts and showing a live figure in the 3D hotel. Finding stairs A and then stairs B marks the guest as **Knows both exits** on the desk. During a real fire, the exit chime plays between spoken messages on the side of the first turn and shifts when smoke forces a reroute (never over speech, and silent if told to stay inside).
 - **Learn my way out:** the simple step-by-step walkthrough of both exits (first stairs A, then stairs B, in English or Hindi) remains available alongside the sound walk.
 - **Ask about my way out (before a fire only):** on the "You are covered" screen, a guest can press **Ask a question** to record up to 6 seconds from the microphone. Gemini hears only the clip and the guest's room, both routes from `exitsFor`, door counts, no-lift rule, and emergency number 112, and replies in at most 40 words in the guest's language. Hidden and refused during an alarm; limited to 10 questions per 10 minutes per guest.
@@ -56,6 +57,10 @@ npm run build && NODE_ENV=production npm start
 
 Copy `.env.example` to `.env`. Everything except the Gemini features (camera AI, floor plan reading, guest voice Q&A, drill coach, exit map reading, and door speech) works without a key; those need `GEMINI_API_KEY`. Keys stay on the server.
 
+Optional environment variables (not needed to run the app):
+- `GEMINI_MODEL`: overrides the default Gemini model name on the server.
+- `HELP_TELEGRAM_BOT_TOKEN` and `HELP_TELEGRAM_CHAT_ID`: if both are set, one-phone help alerts can also notify a Telegram chat.
+
 Run one server instance. Open desks are held in its memory, and a restart closes them.
 
 ## Privacy
@@ -78,13 +83,13 @@ Run one server instance. Open desks are held in its memory, and a restart closes
 
 | Path | Purpose |
 |---|---|
-| `src/twin/Twin.tsx`, `LazyTwin.tsx`, `FloorMap2D.tsx` | Live Three.js 3D hotel architectural model (lazy-loaded) and accessible 2D map / WebGL fallback |
+| `src/twin/Twin.tsx`, `hotelModel.ts`, `fireFx.ts`, `person.ts`, `story.ts`, `textures.ts`, `geometry.ts` | Live Three.js 3D hotel interior, fire & smoke FX, articulated people, 34-second escape story timeline, and WebGL/2D fallback (`LazyTwin.tsx`, `FloorMap2D.tsx`) |
 | `src/shared/walk.ts`, `src/lib/soundway.ts` | Pure spatial sound-walk position/direction math and Web Audio HRTF `PannerNode` engine |
 | `src/shared/building.ts` | Dynamic floor `Layout`, validation, route engine (skipping empty cells), both-exits practice routes, English and Hindi steps |
 | `server/hotel.ts` | Desk, per-hotel floor layout, live streams, duty helpers, practice tracking, rescue status, camera check, AI endpoints, log |
 | `server/hotelAi.ts` | Gemini helpers and JSON validators for floor plan import, guest voice Q&A, and staff drill coach |
 | `server/exitMap.ts` | Gemini evacuation map reader with rate limiting and strict JSON validation |
 | `src/lib/image.ts` | Browser JPEG shrinking helper for floor plan uploads |
-| `src/rooms/Home.tsx`, `Demo.tsx`, `HotelDesk.tsx`, `HotelGuest.tsx` | Redesigned home screen, live drill stage, staff desk (with 3D floor preview & drill coach), and guest screen (with sound walk & voice Q&A) |
+| `src/rooms/Home.tsx`, `Story.tsx`, `Demo.tsx`, `HotelDesk.tsx`, `HotelGuest.tsx` | Home screen, full-screen escape story (`/?story`), live drill stage with camera switch, staff desk (with 3D floor preview & drill coach), and guest screen (with sound walk & voice Q&A) |
 | `src/rooms/SoloRoom.tsx`, `SafetySetup.tsx`, `src/shared/safety.ts` | One phone alone and exit map setup |
 | `server/conversation.ts` | What a visitor at the door is saying |

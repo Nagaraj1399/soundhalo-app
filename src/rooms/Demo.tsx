@@ -19,6 +19,7 @@ export function Demo() {
   const [view, setView] = useState<StaffView>({ layout: DEFAULT_LAYOUT, smoke: [], duty: [], guests: [], log: [], report: null });
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [cameraMode, setCameraMode] = useState<'floor' | 'follow'>('floor');
   const [caption, setCaption] = useState('Press Play the drill to run the 24-second live drill, or click any corridor section by hand.');
   const timersRef = useRef<number[]>([]);
   const viewRef = useRef(view);
@@ -209,13 +210,41 @@ export function Demo() {
 
         {/* Phone order: Stage first, then blind guest phone, then desk below. Desktop: Stage + Phone side-by-side, Desk below. */}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
-          <section aria-label="Live 3D hotel stage" className="min-w-0 space-y-2">
+          <section aria-label="Live 3D hotel stage" className="min-w-0 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div role="group" aria-label="Camera view" className="inline-flex rounded-full border border-line bg-[#181d1a] p-1">
+                <button
+                  type="button"
+                  aria-pressed={cameraMode === 'floor'}
+                  onClick={() => setCameraMode('floor')}
+                  className={`min-h-9 cursor-pointer rounded-full px-4 text-sm font-semibold ${
+                    cameraMode === 'floor' ? 'bg-brand-500 text-white' : 'text-slate-200 hover:text-white'
+                  }`}
+                >
+                  Whole floor
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={cameraMode === 'follow'}
+                  onClick={() => setCameraMode('follow')}
+                  className={`min-h-9 cursor-pointer rounded-full px-4 text-sm font-semibold ${
+                    cameraMode === 'follow' ? 'bg-brand-500 text-white' : 'text-slate-200 hover:text-white'
+                  }`}
+                >
+                  Follow the guest
+                </button>
+              </div>
+              <a href="/?story" className="text-sm font-medium text-slate-300 underline hover:text-white">
+                Watch full escape story
+              </a>
+            </div>
             <LazyTwin
               layout={view.layout}
               smoke={view.smoke}
               route={stageRoute}
               guests={view.guests}
               selectedRoom={stageRoom}
+              cameraMode={cameraMode}
               onZone={(z) => void toggleSmoke(z)}
               className="h-[300px] border border-line sm:h-[420px] lg:h-[520px]"
             />

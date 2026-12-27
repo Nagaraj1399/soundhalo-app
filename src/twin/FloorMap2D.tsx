@@ -15,6 +15,7 @@ export interface TwinGuest {
   mode: 'see' | 'hear';
   status: GuestStatus;
   route?: Route | null;
+  helper?: string | null;
 }
 
 export interface TwinWalker {
@@ -33,6 +34,12 @@ export interface TwinProps {
   autoplay?: boolean;
   walker?: TwinWalker | null;
   buildSeed?: number;
+  /** Live drill camera switch: 'floor' shows whole floor, 'follow' tracks active guest. */
+  cameraMode?: 'floor' | 'follow';
+  /** Driven story playback time (seconds 0..34) for /?story page. */
+  storyTime?: number | null;
+  /** Story camera behavior: 'high' keeps high overview (Home hero), 'cinema' follows story beats (/?story). */
+  storyCamera?: 'high' | 'cinema';
   className?: string;
 }
 

@@ -6,6 +6,7 @@ import { Demo } from './Demo';
 import { HotelDesk } from './HotelDesk';
 import { HotelGuest } from './HotelGuest';
 import { SoloRoom } from './SoloRoom';
+import { Story } from './Story';
 import { Button } from './ui';
 
 function StageStillPhotoToModel() {
@@ -96,6 +97,7 @@ export function Home() {
       />
     );
   }
+  if (q.has('story')) return <Story />;
   if (q.has('demo')) return <Demo />;
   if (q.has('desk')) return <HotelDesk />;
   if (solo) return <SoloRoom onLeave={() => setSolo(false)} />;
@@ -122,6 +124,7 @@ export function Home() {
           <span className="font-display text-lg font-bold text-slate-100">SoundHalo</span>
         </a>
         <nav aria-label="Primary" className="hidden items-center gap-6 text-sm font-medium text-slate-300 md:flex">
+          <a href="/?story" className="whitespace-nowrap hover:text-white hover:underline">Escape story</a>
           <a href="/?demo" className="whitespace-nowrap hover:text-white hover:underline">Live drill</a>
           <a href="/?desk" className="whitespace-nowrap hover:text-white hover:underline">Hotel desk</a>
           <button
@@ -144,6 +147,7 @@ export function Home() {
                 smoke={[]}
                 route={null}
                 autoplay
+                storyCamera="high"
                 className="h-full w-full rounded-none"
               />
             </div>
@@ -158,18 +162,27 @@ export function Home() {
               <div className="mt-7 flex flex-wrap gap-3">
                 <Button
                   className="min-h-14 px-7 text-lg"
-                  onClick={() => location.assign('/?demo')}
+                  onClick={() => location.assign('/?story')}
                 >
-                  Watch a live drill
+                  Watch the escape
                 </Button>
                 <Button
                   tone="quiet"
                   className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
+                  onClick={() => location.assign('/?demo')}
+                >
+                  Try the live drill
+                </Button>
+              </div>
+              <div className="mt-4">
+                <button
+                  type="button"
                   disabled={openingWalk}
                   onClick={() => void openWalkDemo()}
+                  className="cursor-pointer text-base font-medium text-slate-300 underline hover:text-white disabled:opacity-50"
                 >
-                  {openingWalk ? 'Opening walk...' : 'Walk it by sound'}
-                </Button>
+                  {openingWalk ? 'Opening sound walk...' : 'Or walk room 209 by sound now'}
+                </button>
               </div>
               {walkErr && <p role="alert" className="mt-3 text-sm font-semibold text-red-300">{walkErr}</p>}
             </div>

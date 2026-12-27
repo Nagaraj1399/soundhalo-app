@@ -4,36 +4,44 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_LAYOUT,
-  findRoute,
   isRoom,
   layoutColumns,
-  roomPlace,
-  zones,
   type GuestStatus,
   type Layout,
   type Route,
   type Zone,
 } from '../shared/building';
 import { FloorMap2D, type TwinGuest, type TwinProps, type TwinWalker } from './FloorMap2D';
+import { buildFireSystem, type FireSystem } from './fireFx';
+import {
+  CELL_W,
+  CORR_D,
+  HALF_CORR,
+  PLINTH_H,
+  ROOM_D,
+  STAIR_W,
+  TABLE_COLOR,
+  WALL_H,
+  columnToX,
+  roomAnchors,
+  xToZone,
+  zoneToX,
+} from './geometry';
+import { buildHotelModel, type BuiltHotel } from './hotelModel';
+import { createPerson, type PersonPose, type PersonRig } from './person';
+import { STORY_DURATION, storyStateAt } from './story';
+import { createHotelTextures, createRouteFlowTexture } from './textures';
 
 export type { TwinGuest, TwinProps, TwinWalker };
-
-const CELL_W = 2.0;
-const STAIR_W = 2.2;
-const CORR_D = 1.9;
-const ROOM_D = 2.35;
-const WALL_H = 1.05;
-const WALL_T = 0.12;
-const DOOR_W = 0.72;
-const PLINTH_H = 0.24;
-const TABLE_COLOR = 0x111412;
 
 const _vec2 = new THREE.Vector2();
 const _raycaster = new THREE.Raycaster();
 _raycaster.layers.set(1);
+const _camPos = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
 
 const STATUS_COLORS: Record<GuestStatus, number> = {
-  ready: 0xf4f6f2,
+  ready: 0xeaf0e6,
   alerted: 0xf5b942,
   safe: 0x52c443,
   no_answer: 0xe34b42,
@@ -57,218 +65,124 @@ function detectWebGL(): { supported: boolean; software: boolean } {
   }
 }
 
-/** Converts column index (0 = stairs A, 1..cols = corridor, cols+1 = stairs B) to centered world X. */
-function columnToX(col: number, cols: number): number {
-  const center = (cols + 1) / 2;
-  if (col <= 0) return -((cols * CELL_W) / 2 + STAIR_W / 2);
-  if (col >= cols + 1) return (cols * CELL_W) / 2 + STAIR_W / 2;
-  return (col - center) * CELL_W;
-}
-
-function createLabelTexture(text: string, maxAniso: number, bold = true, bg = 'transparent', fg = '#d8dfd2'): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  if (bg !== 'transparent') {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, c.width, c.height);
-  }
-  ctx.fillStyle = fg;
-  const fontSize = text.length > 5 ? 44 : text.length > 3 ? 56 : 72;
-  ctx.font = `${bold ? '700' : '600'} ${fontSize}px "Red Hat Display", system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, c.width / 2, c.height / 2 + 2);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  return tex;
-}
-
-function createSmokeCloudTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 128, 128);
-  const puffs = [
-    [64, 66, 48, 0.55],
-    [46, 56, 36, 0.48],
-    [82, 58, 34, 0.45],
-    [62, 46, 32, 0.42],
-  ];
-  for (const [x, y, r, a] of puffs) {
-    const g = ctx.createRadialGradient(x, y, 4, x, y, r);
-    g.addColorStop(0, `rgba(176, 182, 178, ${a})`);
-    g.addColorStop(0.55, `rgba(128, 134, 130, ${a * 0.55})`);
-    g.addColorStop(1, 'rgba(90, 96, 92, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createRadialGlowTexture(innerRgba: string, midRgba: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-  g.addColorStop(0, innerRgba);
-  g.addColorStop(0.45, midRgba);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createRouteFlowTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 32;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#3d8f2c';
-  ctx.fillRect(0, 0, 256, 32);
-  // Soft directional light pulse repeating along U
-  const g = ctx.createLinearGradient(0, 0, 256, 0);
-  g.addColorStop(0, 'rgba(134, 240, 108, 0.1)');
-  g.addColorStop(0.35, 'rgba(134, 240, 108, 0.35)');
-  g.addColorStop(0.62, 'rgba(196, 255, 178, 1)');
-  g.addColorStop(0.76, 'rgba(134, 240, 108, 0.25)');
-  g.addColorStop(1, 'rgba(134, 240, 108, 0.1)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 4, 256, 24);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
-}
-
-/** Builds a subdivided ribbon BufferGeometry following 2D XZ points so drawRange can reveal it progressively. */
-function buildRouteRibbon(points: { x: number; z: number }[], width = 0.26): { geo: THREE.BufferGeometry; totalLen: number; indexCount: number } {
-  const sampled: { x: number; z: number; dist: number }[] = [];
-  let totalLen = 0;
-  for (let i = 0; i < points.length - 1; i++) {
-    const a = points[i];
-    const b = points[i + 1];
-    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-    if (segLen < 1e-4) continue;
-    const steps = Math.max(4, Math.ceil(segLen * 6));
-    for (let s = 0; s < steps; s++) {
-      const t = s / steps;
-      sampled.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, dist: totalLen + segLen * t });
-    }
-    totalLen += segLen;
-  }
-  const last = points[points.length - 1];
-  sampled.push({ x: last.x, z: last.z, dist: totalLen });
-
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  const half = width / 2;
-
-  for (let i = 0; i < sampled.length; i++) {
-    const prev = sampled[Math.max(0, i - 1)];
-    const next = sampled[Math.min(sampled.length - 1, i + 1)];
-    let dx = next.x - prev.x;
-    let dz = next.z - prev.z;
-    const len = Math.hypot(dx, dz) || 1;
-    dx /= len;
-    dz /= len;
-    // Perpendicular on XZ
-    const px = -dz * half;
-    const pz = dx * half;
-    const u = sampled[i].dist / 2.2;
-    positions.push(sampled[i].x - px, 0.045, sampled[i].z - pz);
-    positions.push(sampled[i].x + px, 0.045, sampled[i].z + pz);
-    uvs.push(u, 0, u, 1);
-    if (i < sampled.length - 1) {
-      const base = i * 2;
-      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return { geo, totalLen, indexCount: indices.length };
-}
-
-function disposeObject(root: THREE.Object3D): void {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh | THREE.Sprite;
-    if ('geometry' in mesh && mesh.geometry) {
-      mesh.geometry.dispose();
-    }
-    if ('material' in mesh && mesh.material) {
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const m of mats) {
-        const std = m as THREE.MeshStandardMaterial;
-        std.map?.dispose();
-        std.emissiveMap?.dispose();
-        m.dispose();
-      }
-    }
-  });
-}
-
-interface SmokeCloudUnit {
-  group: THREE.Group;
-  amberGlow: THREE.Mesh;
-  puffs: { sprite: THREE.Sprite; baseX: number; baseY: number; baseZ: number; phase: number; speed: number; baseScale: number }[];
-  growth: number;
-  active: boolean;
-}
-
-interface GuestVisual {
-  group: THREE.Group;
-  halo: THREE.Mesh;
-  haloMat: THREE.MeshBasicMaterial;
-  phase: number;
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * Math.max(0, Math.min(1, t));
 }
 
 interface RouteVisual {
   mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
   tex: THREE.CanvasTexture;
+  mat: THREE.MeshBasicMaterial;
   indexCount: number;
   progress: number;
   fading: boolean;
   opacity: number;
-  key: string;
+}
+
+function buildRouteRibbonGeometry(points: THREE.Vector3[], width = 0.28): { geo: THREE.BufferGeometry; totalLen: number; indexCount: number } {
+  const sampled: THREE.Vector3[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const segLen = a.distanceTo(b);
+    const subs = Math.max(2, Math.ceil(segLen / 0.25));
+    for (let s = 0; s < subs; s++) {
+      if (i > 0 && s === 0) continue;
+      sampled.push(new THREE.Vector3().lerpVectors(a, b, s / subs));
+    }
+  }
+  sampled.push(points[points.length - 1].clone());
+
+  const n = sampled.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices: number[] = [];
+  let acc = 0;
+  const hw = width / 2;
+  const dir = new THREE.Vector3();
+
+  for (let i = 0; i < n; i++) {
+    if (i > 0) acc += sampled[i].distanceTo(sampled[i - 1]);
+    if (i === 0) dir.subVectors(sampled[1], sampled[0]).normalize();
+    else if (i === n - 1) dir.subVectors(sampled[n - 1], sampled[n - 2]).normalize();
+    else dir.subVectors(sampled[i + 1], sampled[i - 1]).normalize();
+
+    const perpX = -dir.z * hw;
+    const perpZ = dir.x * hw;
+    const p = sampled[i];
+    const vIdx = i * 2;
+    positions[vIdx * 3] = p.x + perpX;
+    positions[vIdx * 3 + 1] = p.y;
+    positions[vIdx * 3 + 2] = p.z + perpZ;
+    positions[(vIdx + 1) * 3] = p.x - perpX;
+    positions[(vIdx + 1) * 3 + 1] = p.y;
+    positions[(vIdx + 1) * 3 + 2] = p.z - perpZ;
+
+    uvs[vIdx * 2] = acc * 0.48;
+    uvs[vIdx * 2 + 1] = 0;
+    uvs[(vIdx + 1) * 2] = acc * 0.48;
+    uvs[(vIdx + 1) * 2 + 1] = 1;
+
+    if (i < n - 1) {
+      indices.push(vIdx, vIdx + 1, vIdx + 2, vIdx + 1, vIdx + 3, vIdx + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return { geo, totalLen: acc, indexCount: indices.length };
+}
+
+interface LiveGuestSim {
+  id: string;
+  room: string;
+  mode: 'see' | 'hear';
+  rig: PersonRig;
+  x: number;
+  z: number;
+  yaw: number;
+  pose: PersonPose;
+  railSide?: 'left' | 'right';
+  walkDistance: number;
+  lastRouteKey: string;
+  listenTimer: number;
+  safeExit: 'A' | 'B' | null;
+  safeFade: number; // 1 visible -> 0 vanished down stairs
+}
+
+interface LiveStaffSim {
+  guestId: string;
+  rig: PersonRig;
+  x: number;
+  z: number;
+  yaw: number;
+  walkDistance: number;
 }
 
 export default function Twin(props: TwinProps) {
-  const [webglOk, setWebglOk] = useState(() => detectWebGL().supported);
   const mountRef = useRef<HTMLDivElement>(null);
-
-  // Keep latest props in refs so the Three.js instance stays mounted and never recreates WebGL context on prop change.
   const propsRef = useRef(props);
   propsRef.current = props;
 
+  const [webglOk, setWebglOk] = useState(() => (typeof document === 'undefined' ? false : detectWebGL().supported));
+  const prevBuildSeedRef = useRef(props.buildSeed ?? 0);
+
   const sceneSyncRef = useRef<{
     rebuildLayout: (layout: Layout, animateWalls: boolean) => void;
-    syncDynamic: () => void;
+    syncRouteAndStatic: () => void;
     fitCamera: () => void;
   } | null>(null);
 
   const layoutKey = `${props.layout.floor}|${props.layout.top.join(',')}|${props.layout.bottom.join(',')}`;
-  const prevBuildSeedRef = useRef(props.buildSeed ?? 0);
 
   useEffect(() => {
-    if (!webglOk) return;
     const container = mountRef.current;
-    if (!container) return;
+    if (!container || !webglOk) return;
 
     const { supported, software: isSoftwareGl } = detectWebGL();
     if (!supported) {
@@ -294,7 +208,7 @@ export default function Twin(props: TwinProps) {
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.18;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -315,12 +229,12 @@ export default function Twin(props: TwinProps) {
     const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(TABLE_COLOR);
-    scene.fog = new THREE.FogExp2(TABLE_COLOR, 0.014);
+    scene.fog = new THREE.FogExp2(TABLE_COLOR, 0.011);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.35;
+    scene.environmentIntensity = 0.34;
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(38, 1.6, 0.2, 120);
@@ -328,35 +242,50 @@ export default function Twin(props: TwinProps) {
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
-    controls.minPolarAngle = 0.24;
-    controls.maxPolarAngle = 1.16;
-    controls.minAzimuthAngle = -0.95;
-    controls.maxAzimuthAngle = 0.95;
+    controls.minPolarAngle = 0.22;
+    controls.maxPolarAngle = 1.24;
+    controls.minAzimuthAngle = -1.25;
+    controls.maxAzimuthAngle = 1.25;
 
-    // Night-lit studio lighting rig
-    const hemi = new THREE.HemisphereLight(0x8fa9bc, 0x111412, 0.58);
+    let userInteracting = false;
+    const onControlStart = () => { userInteracting = true; };
+    const onControlEnd = () => { userInteracting = false; };
+    controls.addEventListener('start', onControlStart);
+    controls.addEventListener('end', onControlEnd);
+
+    // Lighting rig: strictly 2 shadow lights (<= 3!) pairing warm hotel light against cool moonlight
+    const hemi = new THREE.HemisphereLight(0x88acd4, 0x242b26, 0.72);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xffeed4, 1.45);
-    keyLight.position.set(6, 13, 8);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 40;
-    keyLight.shadow.camera.left = -16;
-    keyLight.shadow.camera.right = 16;
-    keyLight.shadow.camera.top = 10;
-    keyLight.shadow.camera.bottom = -10;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.025;
-    scene.add(keyLight);
+    // Shadow Light #1: Cool silver-blue moonlight streaming from outer window side
+    const moonLight = new THREE.DirectionalLight(0x90bcf0, 0.95);
+    moonLight.position.set(-7, 11, 12);
+    moonLight.castShadow = !isSoftwareGl;
+    moonLight.shadow.mapSize.set(1024, 1024);
+    moonLight.shadow.camera.near = 2;
+    moonLight.shadow.camera.far = 42;
+    moonLight.shadow.bias = -0.0005;
+    moonLight.shadow.normalBias = 0.025;
+    scene.add(moonLight);
 
-    const rimLight = new THREE.DirectionalLight(0x6b8aa1, 0.48);
-    rimLight.position.set(-10, 7, -9);
-    scene.add(rimLight);
+    // Shadow Light #2: Warm interior architectural fill light
+    const warmKey = new THREE.DirectionalLight(0xffe1b0, 1.05);
+    warmKey.position.set(8, 15, -7);
+    warmKey.castShadow = !isSoftwareGl;
+    warmKey.shadow.mapSize.set(1024, 1024);
+    warmKey.shadow.camera.near = 2;
+    warmKey.shadow.camera.far = 42;
+    warmKey.shadow.bias = -0.0005;
+    warmKey.shadow.normalBias = 0.025;
+    scene.add(warmKey);
 
-    // Dark green-black architectural model table
-    const tableGeo = new THREE.PlaneGeometry(140, 140);
+    // Non-shadow warm bedside focus PointLight (moves to active room so it glows warmly at night)
+    const focusRoomLight = new THREE.PointLight(0xffc370, 0, 6.0, 1.8);
+    focusRoomLight.position.set(0, 1.15, 0);
+    scene.add(focusRoomLight);
+
+    // Dark green-black night studio table
+    const tableGeo = new THREE.PlaneGeometry(160, 160);
     const tableMat = new THREE.MeshStandardMaterial({ color: TABLE_COLOR, roughness: 0.94, metalness: 0.03 });
     const table = new THREE.Mesh(tableGeo, tableMat);
     table.rotation.x = -Math.PI / 2;
@@ -364,77 +293,63 @@ export default function Twin(props: TwinProps) {
     table.receiveShadow = true;
     scene.add(table);
 
-    // Pooled warm interior room lamps (up to 4 real PointLights for guest rooms)
-    const lampLights: THREE.PointLight[] = Array.from({ length: 4 }, () => {
-      const l = new THREE.PointLight(0xffc370, 0, 4.6, 2);
-      l.position.set(0, 0.82, 0);
-      scene.add(l);
-      return l;
-    });
+    const textures = createHotelTextures(maxAniso);
 
-    // Shared procedural textures
-    const smokeCloudTex = createSmokeCloudTexture();
-    const amberGlowTex = createRadialGlowTexture('rgba(232, 128, 22, 0.72)', 'rgba(180, 82, 12, 0.28)');
-    const warmLampGlowTex = createRadialGlowTexture('rgba(255, 210, 132, 0.42)', 'rgba(255, 178, 86, 0.14)');
-
-    // Dynamic groups
-    const buildingGroup = new THREE.Group();
-    const smokeGroup = new THREE.Group();
+    // Dynamic layer groups
+    const hotelRoot = new THREE.Group();
     const routeGroup = new THREE.Group();
-    const guestGroup = new THREE.Group();
-    const lampAccentGroup = new THREE.Group();
-    const hitGroup = new THREE.Group();
-    scene.add(buildingGroup, lampAccentGroup, routeGroup, guestGroup, smokeGroup, hitGroup);
+    const actorsGroup = new THREE.Group();
+    scene.add(hotelRoot, routeGroup, actorsGroup);
 
-    // Walker figure (for Sound Walk)
-    const walkerGroup = new THREE.Group();
-    walkerGroup.visible = false;
-    const walkerBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.28, 0.08, 20),
-      new THREE.MeshStandardMaterial({ color: 0xf4f6f2, roughness: 0.35, metalness: 0.1 }),
-    );
-    walkerBase.position.y = 0.04;
-    const walkerBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.2, 0.56, 16),
-      new THREE.MeshStandardMaterial({ color: 0x62d452, roughness: 0.4, metalness: 0.08, emissive: 0x1a4a12, emissiveIntensity: 0.4 }),
-    );
-    walkerBody.position.y = 0.36;
-    walkerBody.castShadow = !isSoftwareGl;
-    const walkerHead = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0xf8faf6, roughness: 0.3, metalness: 0.05 }),
-    );
-    walkerHead.position.y = 0.75;
-    walkerHead.castShadow = !isSoftwareGl;
-    const walkerNose = new THREE.Mesh(
-      new THREE.ConeGeometry(0.09, 0.24, 4),
-      new THREE.MeshStandardMaterial({ color: 0xc2f8b4, roughness: 0.3, emissive: 0x52c443, emissiveIntensity: 0.6 }),
-    );
-    walkerNose.rotation.x = Math.PI / 2;
-    walkerNose.position.set(0, 0.44, 0.24);
-    const walkerHaloMat = new THREE.MeshBasicMaterial({ color: 0x7ef06c, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
-    const walkerHalo = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 32), walkerHaloMat);
-    walkerHalo.rotation.x = -Math.PI / 2;
-    walkerHalo.position.y = 0.03;
-    walkerGroup.add(walkerBase, walkerBody, walkerHead, walkerNose, walkerHalo);
-    scene.add(walkerGroup);
+    // Story & Sound-Walk articulated characters (created once and reused!)
+    const storyGuest = createPerson({ role: 'blind', castShadow: !isSoftwareGl });
+    const storyStaff = createPerson({ role: 'staff', castShadow: !isSoftwareGl });
+    const walkerPerson = createPerson({ role: 'blind', castShadow: !isSoftwareGl });
+    storyGuest.root.visible = false;
+    storyStaff.root.visible = false;
+    walkerPerson.root.visible = false;
+    actorsGroup.add(storyGuest.root, storyStaff.root, walkerPerson.root);
 
+    // Live drill articulated guests & assigned staff rescuers
+    const liveGuests = new Map<string, LiveGuestSim>();
+    const liveStaff = new Map<string, LiveStaffSim>();
+
+    let builtHotel: BuiltHotel | null = null;
+    let fireSystem: FireSystem | null = null;
     let currentCols = 6;
-    let wallParts: { mesh: THREE.Mesh; order: number; targetY: number }[] = [];
     let wallBuildElapsed = 99;
-    const smokeUnits = new Map<Zone, SmokeCloudUnit>();
-    const hitMeshes: THREE.Mesh[] = [];
-    let guestVisuals: GuestVisual[] = [];
     let activeRoutes: RouteVisual[] = [];
     let lastRouteKey = '';
-    let lastGuestKey = '';
-    let lastOccupiedKey = '';
 
-    // Smooth walker state
+    // Smooth Sound-Walk interpolation
     let walkerCurX = 0;
     let walkerCurZ = 0;
     let walkerCurYaw = 0;
-    let walkerInitialized = false;
+    let walkerDist = 0;
+    let walkerInit = false;
+
+    const overviewPos = new THREE.Vector3(0, 14, 12);
+    const overviewTarget = new THREE.Vector3(0, 0, 0);
+
+    const computeOverviewPose = () => {
+      const rect = container.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      const aspect = w / h;
+      const modelW = currentCols * CELL_W + 2 * STAIR_W + 1.4;
+      const modelD = CORR_D + 2 * ROOM_D + 1.2;
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+      const elev = w < 640 ? 0.98 : 0.80;
+      const frontShift = (modelD / 2) * Math.cos(elev);
+      const distW = (modelW / 2) / Math.tan(hFov / 2) + frontShift;
+      const distH = ((modelD / 2) * Math.sin(elev) + WALL_H) / Math.tan(vFov / 2) + frontShift;
+      const baseDist = Math.max(distW, distH) * 1.07;
+      overviewPos.set(0, baseDist * Math.sin(elev), baseDist * Math.cos(elev));
+      overviewTarget.set(0, 0, 0);
+      controls.minDistance = Math.max(4.0, baseDist * 0.28);
+      controls.maxDistance = baseDist * 1.9;
+    };
 
     const fitCamera = () => {
       const rect = container.getBoundingClientRect();
@@ -443,513 +358,153 @@ export default function Twin(props: TwinProps) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
-
-      const modelW = currentCols * CELL_W + 2 * STAIR_W + 1.4;
-      const modelD = CORR_D + 2 * ROOM_D + 1.2;
-      const vFov = THREE.MathUtils.degToRad(camera.fov);
-      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
-      const elev = w < 640 ? 0.98 : 0.82;
-      const frontShift = (modelD / 2) * Math.cos(elev);
-      const distW = (modelW / 2) / Math.tan(hFov / 2) + frontShift;
-      const distH = ((modelD / 2) * Math.sin(elev) + WALL_H) / Math.tan(vFov / 2) + frontShift;
-      const baseDist = Math.max(distW, distH) * 1.08;
-      const horiz = baseDist * Math.cos(elev);
-      camera.position.set(0, baseDist * Math.sin(elev), horiz);
-      controls.target.set(0, 0, 0);
-      controls.minDistance = Math.max(5.5, baseDist * 0.45);
-      controls.maxDistance = baseDist * 1.95;
-      controls.update();
-    };
-
-    const rebuildLayout = (layout: Layout, animateWalls: boolean) => {
-      disposeObject(buildingGroup);
-      buildingGroup.clear();
-      disposeObject(smokeGroup);
-      smokeGroup.clear();
-      smokeUnits.clear();
-      disposeObject(hitGroup);
-      hitGroup.clear();
-      hitMeshes.length = 0;
-      wallParts = [];
-
-      const cols = layoutColumns(layout);
-      currentCols = cols;
-      const corrTotalW = cols * CELL_W;
-      const totalW = corrTotalW + 2 * STAIR_W;
-      const totalD = CORR_D + 2 * ROOM_D;
-
-      // Update key light shadow bounds to tightly wrap the current floor width
-      const halfShadowW = totalW / 2 + 3;
-      keyLight.shadow.camera.left = -halfShadowW;
-      keyLight.shadow.camera.right = halfShadowW;
-      keyLight.shadow.camera.top = totalD / 2 + 4;
-      keyLight.shadow.camera.bottom = -(totalD / 2 + 4);
-      keyLight.shadow.camera.updateProjectionMatrix();
-
-      // Base plinth & floors
-      const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1b211d, roughness: 0.88, metalness: 0.05 });
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(totalW + 0.5, PLINTH_H, totalD + 0.5), plinthMat);
-      plinth.position.y = -PLINTH_H / 2;
-      plinth.receiveShadow = true;
-      buildingGroup.add(plinth);
-
-      // Subtle brass/slate table perimeter trim around plinth
-      const trimMat = new THREE.MeshStandardMaterial({ color: 0x323b35, roughness: 0.6, metalness: 0.15 });
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(totalW + 0.56, 0.03, totalD + 0.56), trimMat);
-      trim.position.y = -PLINTH_H + 0.015;
-      buildingGroup.add(trim);
-
-      // Corridor stone surface
-      const corrFloorMat = new THREE.MeshStandardMaterial({ color: 0x2c342e, roughness: 0.85, metalness: 0.03 });
-      const corrFloor = new THREE.Mesh(new THREE.BoxGeometry(totalW, 0.02, CORR_D), corrFloorMat);
-      corrFloor.position.y = 0.01;
-      corrFloor.receiveShadow = true;
-      buildingGroup.add(corrFloor);
-
-      // Warm off-white architectural wall material + top edge cap
-      const wallMat = new THREE.MeshStandardMaterial({
-        color: 0xeae5d9,
-        roughness: 0.78,
-        metalness: 0.02,
-        emissive: 0x14120d,
-        emissiveIntensity: 0.35,
-      });
-      const capMat = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.55, metalness: 0.02 });
-      const roomFloorMat = new THREE.MeshStandardMaterial({ color: 0x222823, roughness: 0.84, metalness: 0.04 });
-      const emptyBayMat = new THREE.MeshStandardMaterial({ color: 0x181d19, roughness: 0.92, metalness: 0.02 });
-      const thresholdMat = new THREE.MeshStandardMaterial({ color: 0x5c5346, roughness: 0.7 });
-
-      const addWall = (w: number, d: number, x: number, z: number, order: number, h = WALL_H) => {
-        const g = new THREE.Group();
-        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-        body.castShadow = !isSoftwareGl;
-        body.receiveShadow = true;
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.01, 0.035, d + 0.01), capMat);
-        cap.position.y = h / 2 + 0.015;
-        body.add(cap);
-        body.position.set(x, h / 2, z);
-        if (animateWalls && !reducedMotion) {
-          body.scale.y = 0.001;
-          body.position.y = 0.001;
-        }
-        g.add(body);
-        buildingGroup.add(g);
-        wallParts.push({ mesh: body, order, targetY: h / 2 });
-      };
-
-      const halfCorr = CORR_D / 2;
-      const outerZTop = -(halfCorr + ROOM_D);
-      const outerZBot = halfCorr + ROOM_D;
-
-      // Build each column's rooms (top and bottom)
-      for (let c = 1; c <= cols; c++) {
-        const cx = columnToX(c, cols);
-        const topRoom = layout.top[c - 1] ?? '';
-        const botRoom = layout.bottom[c - 1] ?? '';
-
-        const buildRoom = (room: string, isTop: boolean) => {
-          const sign = isTop ? -1 : 1;
-          const roomCenterZ = sign * (halfCorr + ROOM_D / 2);
-          const corrWallZ = sign * halfCorr;
-          const backWallZ = sign * (halfCorr + ROOM_D);
-
-          const floorMesh = new THREE.Mesh(
-            new THREE.BoxGeometry(CELL_W - 0.04, 0.02, ROOM_D - 0.04),
-            room ? roomFloorMat : emptyBayMat,
-          );
-          floorMesh.position.set(cx, 0.012, roomCenterZ);
-          floorMesh.receiveShadow = true;
-          buildingGroup.add(floorMesh);
-
-          const ord = c + (isTop ? 0 : 0.35);
-          if (!room) {
-            // Solid corridor wall with no doorway gap for empty slots
-            addWall(CELL_W, WALL_T, cx, corrWallZ, ord);
-            return;
-          }
-
-          // Back exterior wall
-          addWall(CELL_W + WALL_T * 0.5, WALL_T, cx, backWallZ, ord);
-          // Left and right partition walls
-          addWall(WALL_T, ROOM_D, cx - CELL_W / 2, roomCenterZ, ord);
-          addWall(WALL_T, ROOM_D, cx + CELL_W / 2, roomCenterZ, ord);
-
-          // Corridor-facing wall with centered doorway gap
-          const sideSeg = (CELL_W - DOOR_W) / 2;
-          addWall(sideSeg, WALL_T, cx - (DOOR_W / 2 + sideSeg / 2), corrWallZ, ord + 0.15);
-          addWall(sideSeg, WALL_T, cx + (DOOR_W / 2 + sideSeg / 2), corrWallZ, ord + 0.15);
-
-          // Threshold bar on floor in doorway gap
-          const thresh = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, 0.025, 0.16), thresholdMat);
-          thresh.position.set(cx, 0.018, corrWallZ);
-          buildingGroup.add(thresh);
-
-          // Room number decal on floor
-          const labelTex = createLabelTexture(room, maxAniso);
-          const labelMat = new THREE.MeshBasicMaterial({
-            map: labelTex,
-            transparent: true,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-          });
-          const label = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.68), labelMat);
-          label.rotation.x = -Math.PI / 2;
-          label.position.set(cx, 0.032, roomCenterZ + sign * 0.25);
-          buildingGroup.add(label);
-        };
-
-        buildRoom(topRoom, true);
-        buildRoom(botRoom, false);
+      computeOverviewPose();
+      // Snap only when in overview mode (never fight cinema story or follow camera)
+      const p = propsRef.current;
+      const inCinema = p.storyTime != null && (p.storyCamera ?? 'cinema') === 'cinema';
+      const inFollow = p.cameraMode === 'follow' && !p.autoplay && p.storyTime == null;
+      if (!inCinema && !inFollow) {
+        camera.position.copy(overviewPos);
+        controls.target.copy(overviewTarget);
+        controls.update();
       }
-
-      // Build Stairs A (left) and Stairs B (right) blocks
-      const stairMat = new THREE.MeshStandardMaterial({ color: 0xd9d4c7, roughness: 0.72, metalness: 0.04 });
-      const stairDarkMat = new THREE.MeshStandardMaterial({ color: 0x252d28, roughness: 0.85 });
-      const exitStripMat = new THREE.MeshStandardMaterial({
-        color: 0x4fb83a,
-        emissive: 0x3b9e29,
-        emissiveIntensity: 0.75,
-        roughness: 0.4,
-      });
-
-      const buildStairs = (exit: 'A' | 'B') => {
-        const isA = exit === 'A';
-        const sx = columnToX(isA ? 0 : cols + 1, cols);
-        const ord = isA ? 0 : cols + 1;
-
-        // Landing slab
-        const landing = new THREE.Mesh(new THREE.BoxGeometry(STAIR_W - 0.08, 0.03, totalD - 0.2), stairDarkMat);
-        landing.position.set(sx, 0.015, 0);
-        landing.receiveShadow = true;
-        buildingGroup.add(landing);
-
-        // Outer stairwell enclosure walls (open toward corridor)
-        const outerX = sx + (isA ? -STAIR_W / 2 : STAIR_W / 2);
-        addWall(WALL_T, totalD, outerX, 0, ord);
-        addWall(STAIR_W, WALL_T, sx, outerZTop, ord);
-        addWall(STAIR_W, WALL_T, sx, outerZBot, ord);
-
-        // Architectural stepped staircase block inside stairwell
-        const stepsCount = 6;
-        const flightW = STAIR_W - 0.55;
-        const stepDepth = 0.34;
-        const stepRise = 0.13;
-        for (let s = 0; s < stepsCount; s++) {
-          const h = (s + 1) * stepRise;
-          const tread = new THREE.Mesh(new THREE.BoxGeometry(flightW, h, stepDepth - 0.02), stairMat);
-          tread.position.set(sx + (isA ? -0.1 : 0.1), h / 2 + 0.02, -1.05 - s * stepDepth);
-          tread.castShadow = !isSoftwareGl;
-          tread.receiveShadow = true;
-          buildingGroup.add(tread);
-        }
-
-        // Subtle green exit threshold strip facing corridor
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, CORR_D - 0.3), exitStripMat);
-        strip.position.set(sx + (isA ? STAIR_W / 2 - 0.16 : -STAIR_W / 2 + 0.16), 0.026, 0);
-        buildingGroup.add(strip);
-
-        // Crisp A / B floor plaque
-        const plaqueTex = createLabelTexture(exit, maxAniso, true, 'transparent', '#86d46c');
-        const plaqueMat = new THREE.MeshBasicMaterial({
-          map: plaqueTex,
-          transparent: true,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-        });
-        const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.85), plaqueMat);
-        plaque.rotation.x = -Math.PI / 2;
-        plaque.position.set(sx, 0.04, 1.55);
-        buildingGroup.add(plaque);
-      };
-
-      buildStairs('A');
-      buildStairs('B');
-
-      // Create smoke emitters + clickable proxy boxes for every zone
-      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-      const floorZones = zones(layout);
-      floorZones.forEach((z, idx) => {
-        const zx = columnToX(idx, cols);
-        const zw = z === 'A' || z === 'B' ? STAIR_W : CELL_W;
-        const zd = z === 'A' || z === 'B' ? totalD : CORR_D + 0.4;
-
-        // Clickable raycast proxy on layer 1
-        const hit = new THREE.Mesh(new THREE.BoxGeometry(zw, 1.4, zd), hitMat);
-        hit.position.set(zx, 0.7, 0);
-        hit.layers.set(1);
-        hit.userData.zone = z;
-        hitGroup.add(hit);
-        hitMeshes.push(hit);
-
-        // Smoke unit
-        const sg = new THREE.Group();
-        sg.position.set(zx, 0, 0);
-        sg.visible = false;
-
-        const glowMat = new THREE.MeshBasicMaterial({
-          map: amberGlowTex,
-          transparent: true,
-          opacity: 0,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const amberGlow = new THREE.Mesh(new THREE.PlaneGeometry(zw * 1.15, Math.min(zd, 3.2)), glowMat);
-        amberGlow.rotation.x = -Math.PI / 2;
-        amberGlow.position.y = 0.055;
-        sg.add(amberGlow);
-
-        const puffs: SmokeCloudUnit['puffs'] = [];
-        const puffCount = 8;
-        for (let p = 0; p < puffCount; p++) {
-          const mat = new THREE.SpriteMaterial({
-            map: smokeCloudTex,
-            color: p % 2 === 0 ? 0x8e9490 : 0x676d69,
-            transparent: true,
-            opacity: 0,
-            depthWrite: false,
-          });
-          const sprite = new THREE.Sprite(mat);
-          const angle = (p / puffCount) * Math.PI * 2;
-          const rad = (p % 3) * 0.24;
-          const baseX = Math.cos(angle) * rad * (zw / 2);
-          const baseZ = Math.sin(angle) * rad * 0.85;
-          const baseY = 0.35 + (p / puffCount) * 0.95;
-          const baseScale = 1.25 + (p % 3) * 0.38;
-          sprite.position.set(baseX, baseY, baseZ);
-          sprite.scale.set(baseScale, baseScale * 0.85, 1);
-          sg.add(sprite);
-          puffs.push({ sprite, baseX, baseY, baseZ, phase: p * 1.17 + idx * 0.7, speed: 0.45 + (p % 3) * 0.14, baseScale });
-        }
-
-        smokeGroup.add(sg);
-        smokeUnits.set(z, { group: sg, amberGlow, puffs, growth: 0, active: false });
-      });
-
-      wallBuildElapsed = animateWalls && !reducedMotion ? 0 : 99;
-      lastRouteKey = '';
-      lastGuestKey = '';
-      lastOccupiedKey = '';
-      fitCamera();
     };
 
-    const setRouteVisual = (route: Route | null, room: string | null, layout: Layout) => {
-      const key =
-        route && route.kind === 'go' && room && isRoom(room, layout)
-          ? `${room}:${route.exit}:${route.path.join('-')}:${layout.top.length}`
-          : 'none';
+    const clearRoutes = () => {
+      for (const r of activeRoutes) {
+        routeGroup.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        r.tex.dispose();
+        r.mat.dispose();
+      }
+      activeRoutes = [];
+      lastRouteKey = '';
+    };
+
+    const setRouteVisual = (route: Route | null, selectedRoom: string | null, layout: Layout) => {
+      const key = route
+        ? `${route.kind}:${selectedRoom ?? ''}:${route.kind === 'go' ? route.exit + ':' + route.path.join('-') : 'stay'}:${layout.top.length}`
+        : 'none';
       if (key === lastRouteKey) return;
       lastRouteKey = key;
 
-      // Mark existing active routes as fading
-      for (const r of activeRoutes) {
-        r.fading = true;
+      for (const r of activeRoutes) r.fading = true;
+      if (!route || route.kind !== 'go') return;
+
+      const pts: THREE.Vector3[] = [];
+      if (selectedRoom && isRoom(selectedRoom, layout)) {
+        const anc = roomAnchors(selectedRoom, layout);
+        pts.push(new THREE.Vector3(anc.doorX, 0.048, anc.sign * (HALF_CORR + 0.35)));
+        pts.push(new THREE.Vector3(anc.doorX, 0.048, 0));
       }
+      for (const z of route.path) {
+        const zx = zoneToX(z, layout);
+        const last = pts[pts.length - 1];
+        if (!last || Math.abs(last.x - zx) > 0.08 || Math.abs(last.z) > 0.08) {
+          pts.push(new THREE.Vector3(zx, 0.048, 0));
+        }
+      }
+      if (pts.length < 2) return;
 
-      if (!route || route.kind !== 'go' || !room || !isRoom(room, layout)) return;
-
-      const cols = layoutColumns(layout);
-      const { column, top } = roomPlace(room, layout);
-      const startX = columnToX(column, cols);
-      const doorZ = (top ? -1 : 1) * (CORR_D / 2 + 0.38);
-      const exitX = columnToX(route.exit === 'A' ? 0 : cols + 1, cols);
-
-      const pts = [
-        { x: startX, z: doorZ },
-        { x: startX, z: 0 },
-        { x: exitX, z: 0 },
-      ];
-      const { geo, indexCount } = buildRouteRibbon(pts, 0.28);
+      const { geo, indexCount } = buildRouteRibbonGeometry(pts, 0.28);
       const tex = createRouteFlowTexture();
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
-        color: 0xffffff,
         transparent: true,
-        opacity: 0.96,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = 3;
-      const startProgress = reducedMotion ? 1 : 0.02;
-      geo.setDrawRange(0, Math.floor(indexCount * startProgress));
+      geo.setDrawRange(0, reducedMotion ? indexCount : 0);
       routeGroup.add(mesh);
-      activeRoutes.push({ mesh, mat, tex, indexCount, progress: startProgress, fading: false, opacity: 0.96, key });
+      activeRoutes.push({
+        mesh,
+        tex,
+        mat,
+        indexCount,
+        progress: reducedMotion ? 1 : 0,
+        fading: false,
+        opacity: 0.92,
+      });
     };
 
-    const syncGuestsAndLamps = (guests: TwinGuest[], selectedRoom: string | null, layout: Layout) => {
+    const disposeLiveActors = () => {
+      for (const g of liveGuests.values()) {
+        actorsGroup.remove(g.rig.root);
+        g.rig.dispose();
+      }
+      liveGuests.clear();
+      for (const s of liveStaff.values()) {
+        actorsGroup.remove(s.rig.root);
+        s.rig.dispose();
+      }
+      liveStaff.clear();
+    };
+
+    const rebuildLayout = (layout: Layout, animateWalls: boolean) => {
+      if (builtHotel) {
+        hotelRoot.remove(builtHotel.group);
+        builtHotel.dispose();
+        builtHotel = null;
+      }
+      if (fireSystem) {
+        hotelRoot.remove(fireSystem.group);
+        fireSystem.dispose();
+        fireSystem = null;
+      }
+      clearRoutes();
+      disposeLiveActors();
+
       const cols = layoutColumns(layout);
-      const gKey = guests.map((g) => `${g.id}:${g.room}:${g.status}`).join('|') + `|${cols}`;
-      if (gKey !== lastGuestKey) {
-        lastGuestKey = gKey;
-        disposeObject(guestGroup);
-        guestGroup.clear();
-        guestVisuals = [];
+      currentCols = cols;
+      const totalW = cols * CELL_W + 2 * STAIR_W;
+      const totalD = CORR_D + 2 * ROOM_D;
 
-        const perRoom = new Map<string, TwinGuest[]>();
-        for (const g of guests) {
-          if (!isRoom(g.room, layout)) continue;
-          const arr = perRoom.get(g.room) ?? [];
-          arr.push(g);
-          perRoom.set(g.room, arr);
-        }
-
-        let phaseIdx = 0;
-        for (const [room, list] of perRoom.entries()) {
-          const { column, top } = roomPlace(room, layout);
-          const rx = columnToX(column, cols);
-          const rz = (top ? -1 : 1) * (CORR_D / 2 + ROOM_D * 0.42);
-          list.forEach((g, idx) => {
-            const offset = list.length > 1 ? (idx - (list.length - 1) / 2) * 0.52 : 0;
-            const colHex = STATUS_COLORS[g.status];
-            const gg = new THREE.Group();
-            gg.position.set(rx + offset, 0, rz);
-
-            const dot = new THREE.Mesh(
-              new THREE.SphereGeometry(0.16, 16, 12),
-              new THREE.MeshStandardMaterial({
-                color: colHex,
-                emissive: colHex,
-                emissiveIntensity: 0.55,
-                roughness: 0.25,
-              }),
-            );
-            dot.position.y = 0.24;
-            const stem = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.05, 0.12, 0.22, 12),
-              new THREE.MeshStandardMaterial({ color: 0xe6eae2, roughness: 0.5 }),
-            );
-            stem.position.y = 0.11;
-            const haloMat = new THREE.MeshBasicMaterial({
-              color: colHex,
-              transparent: true,
-              opacity: 0.72,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            });
-            const halo = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.34, 28), haloMat);
-            halo.rotation.x = -Math.PI / 2;
-            halo.position.y = 0.04;
-            gg.add(stem, dot, halo);
-            guestGroup.add(gg);
-            guestVisuals.push({ group: gg, halo, haloMat, phase: phaseIdx++ * 0.9 });
-          });
-        }
+      const hw = totalW / 2 + 3.5;
+      const hd = totalD / 2 + 4.5;
+      for (const dl of [moonLight, warmKey]) {
+        dl.shadow.camera.left = -hw;
+        dl.shadow.camera.right = hw;
+        dl.shadow.camera.top = hd;
+        dl.shadow.camera.bottom = -hd;
+        dl.shadow.camera.updateProjectionMatrix();
       }
 
-      // Warm lamps inside occupied rooms (and selectedRoom)
-      const occupiedRooms = [...new Set([
-        ...guests.map((g) => g.room),
-        ...(selectedRoom ? [selectedRoom] : []),
-      ])].filter((r) => isRoom(r, layout));
-      const occKey = occupiedRooms.join(',') + `|${cols}`;
-      if (occKey !== lastOccupiedKey) {
-        lastOccupiedKey = occKey;
-        disposeObject(lampAccentGroup);
-        lampAccentGroup.clear();
-
-        occupiedRooms.forEach((room, i) => {
-          const { column, top } = roomPlace(room, layout);
-          const rx = columnToX(column, cols);
-          const rz = (top ? -1 : 1) * (CORR_D / 2 + ROOM_D * 0.56);
-
-          // Warm floor light pool
-          const pool = new THREE.Mesh(
-            new THREE.PlaneGeometry(CELL_W * 0.92, ROOM_D * 0.92),
-            new THREE.MeshBasicMaterial({
-              map: warmLampGlowTex,
-              transparent: true,
-              opacity: 0.95,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-          );
-          pool.rotation.x = -Math.PI / 2;
-          pool.position.set(rx, 0.025, (top ? -1 : 1) * (CORR_D / 2 + ROOM_D / 2));
-          lampAccentGroup.add(pool);
-
-          // Tiny glowing bedside lamp accent
-          const lamp = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.08, 0.1, 0.18, 10),
-            new THREE.MeshBasicMaterial({ color: 0xffd796 }),
-          );
-          lamp.position.set(rx + 0.56, 0.11, rz);
-          lampAccentGroup.add(lamp);
-
-          if (i < lampLights.length) {
-            lampLights[i].position.set(rx, 0.85, rz);
-            lampLights[i].intensity = 1.9;
-          }
-        });
-        for (let i = occupiedRooms.length; i < lampLights.length; i++) {
-          lampLights[i].intensity = 0;
-        }
-      }
+      builtHotel = buildHotelModel(layout, textures, maxAniso, isSoftwareGl, animateWalls && !reducedMotion);
+      fireSystem = buildFireSystem(layout, textures);
+      hotelRoot.add(builtHotel.group, fireSystem.group);
+      wallBuildElapsed = animateWalls && !reducedMotion ? 0 : 99;
+      fitCamera();
     };
 
-    const getEffectiveState = (autoplayElapsed: number) => {
+    const syncRouteAndStatic = () => {
       const p = propsRef.current;
-      if (!p.autoplay) {
-        return {
-          layout: p.layout,
-          smoke: p.smoke,
-          route: p.route,
-          guests: p.guests ?? [],
-          selectedRoom: p.selectedRoom ?? null,
-          walker: p.walker ?? null,
-        };
-      }
-      // 14-second choreography: 0-4s calm hotel (route to A), 4-14s smoke at A (route turns to B)
-      const cycle = reducedMotion ? 7 : autoplayElapsed % 14;
-      const smoky = cycle >= 4;
-      const layout = p.layout ?? DEFAULT_LAYOUT;
-      const smoke: Zone[] = smoky ? ['A'] : [];
-      const room = isRoom('209', layout) ? '209' : (layout.bottom.find(Boolean) ?? layout.top.find(Boolean) ?? null);
-      const otherRoom = isRoom('203', layout) ? '203' : (layout.top.find(Boolean) ?? null);
-      const route = room ? findRoute(room, smoke, layout) : null;
-      const guests: TwinGuest[] = [
-        ...(room ? [{ id: 'auto-1', room, mode: 'hear' as const, status: smoky ? ('alerted' as const) : ('ready' as const), route }] : []),
-        ...(otherRoom && otherRoom !== room
-          ? [{ id: 'auto-2', room: otherRoom, mode: 'see' as const, status: cycle >= 10.5 ? ('safe' as const) : smoky ? ('alerted' as const) : ('ready' as const) }]
-          : []),
-      ];
-      return { layout, smoke, route, guests, selectedRoom: room, walker: null };
+      if (p.autoplay || p.storyTime != null) return;
+      setRouteVisual(p.route, p.selectedRoom ?? null, p.layout);
     };
 
-    let autoplayTime = 0;
-    const syncDynamic = () => {
-      const eff = getEffectiveState(autoplayTime);
-      for (const [z, unit] of smokeUnits.entries()) {
-        unit.active = eff.smoke.includes(z);
-      }
-      setRouteVisual(eff.route, eff.selectedRoom, eff.layout);
-      syncGuestsAndLamps(eff.guests, eff.selectedRoom, eff.layout);
-    };
-
-    sceneSyncRef.current = { rebuildLayout, syncDynamic, fitCamera };
+    sceneSyncRef.current = { rebuildLayout, syncRouteAndStatic, fitCamera };
     rebuildLayout(propsRef.current.layout, (propsRef.current.buildSeed ?? 0) > 0);
-    syncDynamic();
+    syncRouteAndStatic();
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Pointer click raycasting (distinguishes tap from orbit drag)
+    // Click raycasting on layer 1 (distinguishes tap from orbit drag)
     let downX = 0;
     let downY = 0;
-    const onPointerDown = (e: PointerEvent) => {
-      downX = e.clientX;
-      downY = e.clientY;
-    };
+    const onPointerDown = (e: PointerEvent) => { downX = e.clientX; downY = e.clientY; };
     const onPointerUp = (e: PointerEvent) => {
       const cb = propsRef.current.onZone;
-      if (!cb) return;
+      if (!cb || !builtHotel) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) >= 6) return;
       const rect = canvas.getBoundingClientRect();
       _vec2.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _vec2.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       _raycaster.setFromCamera(_vec2, camera);
-      const hits = _raycaster.intersectObjects(hitMeshes, false);
+      const hits = _raycaster.intersectObjects(builtHotel.hitMeshes, false);
       if (hits.length > 0) {
         const z = hits[0].object.userData.zone as Zone | undefined;
         if (z) cb(z);
@@ -958,16 +513,15 @@ export default function Twin(props: TwinProps) {
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointerup', onPointerUp);
 
-    // Resize handling
     const ro = new ResizeObserver(() => fitCamera());
     ro.observe(container);
 
-    // Visibility & IntersectionObserver pause so off-screen / hidden tabs do zero rendering
     let inViewport = true;
     let tabVisible = !document.hidden;
     let disposed = false;
     let frameId = 0;
     let lastTs = performance.now();
+    let autoplayElapsed = 0;
 
     const isRunning = () => !disposed && inViewport && tabVisible;
 
@@ -1000,62 +554,507 @@ export default function Twin(props: TwinProps) {
       }
     };
 
+    const occupiedSet = new Set<string>();
+    const litPhoneSet = new Set<string>();
+    const doorTargets = new Map<string, number>();
+
+    const updateLiveGuests = (dt: number, tSec: number, layout: Layout, smoke: Zone[], guests: TwinGuest[]) => {
+      const smokeSet = new Set(smoke);
+      const activeIds = new Set(guests.map((g) => g.id));
+
+      // Remove stale guests
+      for (const [id, sim] of liveGuests.entries()) {
+        if (!activeIds.has(id) || !isRoom(sim.room, layout)) {
+          actorsGroup.remove(sim.rig.root);
+          sim.rig.dispose();
+          liveGuests.delete(id);
+        }
+      }
+
+      let safeTickA = false;
+      let safeTickB = false;
+      let followActor: { x: number; z: number; yaw: number; pose: PersonPose } | null = null;
+      const selectedRoom = propsRef.current.selectedRoom ?? null;
+      const activeStaffGuestIds = new Set<string>();
+
+      for (const g of guests) {
+        if (!isRoom(g.room, layout)) continue;
+        occupiedSet.add(g.room);
+        const anc = roomAnchors(g.room, layout);
+
+        let sim = liveGuests.get(g.id);
+        if (!sim || sim.room !== g.room) {
+          if (sim) {
+            actorsGroup.remove(sim.rig.root);
+            sim.rig.dispose();
+          }
+          const rig = createPerson({ role: g.mode === 'hear' ? 'blind' : 'deaf', castShadow: !isSoftwareGl });
+          actorsGroup.add(rig.root);
+          sim = {
+            id: g.id,
+            room: g.room,
+            mode: g.mode,
+            rig,
+            x: anc.bedX,
+            z: anc.bedZ,
+            yaw: anc.sign > 0 ? Math.PI : 0,
+            pose: 'asleep',
+            walkDistance: 0,
+            lastRouteKey: '',
+            listenTimer: 0,
+            safeExit: null,
+            safeFade: 1,
+          };
+          liveGuests.set(g.id, sim);
+        }
+
+        const rKey = g.route
+          ? `${g.route.kind}:${g.route.kind === 'go' ? g.route.exit + ':' + g.route.path.join('-') : 'stay'}`
+          : 'none';
+        if (sim.lastRouteKey && sim.lastRouteKey !== rKey && g.status !== 'ready' && g.status !== 'safe') {
+          // Route changed mid-evacuation: pause briefly in 'listening' pose with hand to ear!
+          sim.listenTimer = 1.15;
+        }
+        sim.lastRouteKey = rKey;
+
+        let soundOrigin: { x: number; z: number } | null = null;
+
+        if (g.status === 'ready') {
+          // Quiet night: guest asleep in bed
+          sim.x = anc.bedX;
+          sim.z = anc.bedZ;
+          sim.yaw = anc.sign > 0 ? Math.PI : 0;
+          sim.pose = 'asleep';
+          sim.safeExit = null;
+          sim.safeFade = 1;
+          sim.rig.root.visible = true;
+        } else if (g.status === 'safe') {
+          // Walk cleanly into nearest clear stairs, then disappear down the stairs with a green tick!
+          const exit: 'A' | 'B' = sim.safeExit ?? (g.route?.kind === 'go' ? g.route.exit : smokeSet.has('A') ? 'B' : 'A');
+          sim.safeExit = exit;
+          const exitX = zoneToX(exit, layout);
+          const corrZ = anc.sign * 0.42;
+          const distToExit = Math.hypot(exitX - sim.x, corrZ - sim.z);
+          if (distToExit > 0.35 && sim.safeFade > 0.5) {
+            const speed = 2.4;
+            const step = Math.min(distToExit, speed * dt);
+            const dx = (exitX - sim.x) / distToExit;
+            const dz = (corrZ - sim.z) / distToExit;
+            sim.x += dx * step;
+            sim.z += dz * step;
+            sim.yaw = lerpAngle(sim.yaw, Math.atan2(dx, dz), Math.min(1, dt * 10));
+            sim.walkDistance += step;
+            sim.pose = 'walking';
+            sim.rig.root.visible = true;
+          } else {
+            sim.safeFade = Math.max(0, sim.safeFade - dt * 1.8);
+            sim.rig.root.visible = sim.safeFade > 0.05;
+            if (exit === 'A') safeTickA = true;
+            else safeTickB = true;
+          }
+        } else {
+          // Alerted or no_answer
+          litPhoneSet.add(g.room);
+          sim.rig.root.visible = true;
+          sim.safeFade = 1;
+
+          if (sim.listenTimer > 0 && !reducedMotion) {
+            sim.listenTimer = Math.max(0, sim.listenTimer - dt);
+            sim.pose = 'listening';
+          } else if (g.route?.kind === 'go') {
+            const exitX = zoneToX(g.route.exit, layout);
+            soundOrigin = { x: exitX, z: 0 };
+            const corrZ = anc.sign * 0.42;
+            const inRoom = Math.abs(sim.z) > HALF_CORR + 0.05;
+            const speed = 1.35;
+
+            if (inRoom) {
+              // Step from bed/window to doorway, swing door open, step out into corridor
+              doorTargets.set(g.room, 1);
+              const tx = anc.doorX;
+              const tz = Math.abs(sim.x - anc.doorX) > 0.2 ? anc.standZ : corrZ;
+              const dx = tx - sim.x;
+              const dz = tz - sim.z;
+              const d = Math.hypot(dx, dz);
+              if (d > 0.08) {
+                const step = Math.min(d, speed * dt);
+                sim.x += (dx / d) * step;
+                sim.z += (dz / d) * step;
+                sim.yaw = lerpAngle(sim.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
+                sim.walkDistance += step;
+                sim.pose = 'walking';
+              } else {
+                sim.z = corrZ;
+                sim.pose = 'standing';
+              }
+            } else {
+              // In corridor: walk toward clear exit, never entering a smoky zone
+              const dir = exitX >= sim.x ? 1 : -1;
+              const nextX = sim.x + dir * speed * dt;
+              const nextZone = xToZone(nextX, layout);
+              const stopX = exitX - dir * 0.35;
+              if (Math.abs(sim.x - anc.doorX) < 1.1) doorTargets.set(g.room, 0.7);
+              if (smokeSet.has(nextZone)) {
+                sim.pose = 'listening';
+              } else if (Math.abs(stopX - sim.x) > 0.14) {
+                const step = Math.min(Math.abs(stopX - sim.x), speed * dt);
+                sim.x += dir * step;
+                sim.z = THREE.MathUtils.damp(sim.z, corrZ, 8, dt);
+                sim.yaw = lerpAngle(sim.yaw, dir > 0 ? Math.PI / 2 : -Math.PI / 2, Math.min(1, dt * 8));
+                sim.walkDistance += step;
+                sim.pose = 'rail_walk';
+                sim.railSide = (dir > 0) === (anc.sign > 0) ? 'right' : 'left';
+              } else {
+                sim.pose = 'standing';
+              }
+            }
+          } else {
+            // Stay inside: walk back into room (if in corridor), close door, wait by window!
+            const inCorridor = Math.abs(sim.z) <= HALF_CORR + 0.05;
+            const speed = 1.45;
+            if (inCorridor) {
+              doorTargets.set(g.room, 1);
+              const dx = anc.doorX - sim.x;
+              if (Math.abs(dx) > 0.14) {
+                const dir = dx > 0 ? 1 : -1;
+                const nextX = sim.x + dir * speed * dt;
+                if (!smokeSet.has(xToZone(nextX, layout))) {
+                  const step = Math.min(Math.abs(dx), speed * dt);
+                  sim.x += dir * step;
+                  sim.yaw = lerpAngle(sim.yaw, dir > 0 ? Math.PI / 2 : -Math.PI / 2, Math.min(1, dt * 8));
+                  sim.walkDistance += step;
+                  sim.pose = 'rail_walk';
+                  sim.railSide = (dir > 0) === (anc.sign > 0) ? 'right' : 'left';
+                } else {
+                  sim.pose = 'listening';
+                }
+              } else {
+                const dz = anc.standZ - sim.z;
+                const step = Math.min(Math.abs(dz), speed * dt);
+                sim.z += Math.sign(dz) * step;
+                sim.yaw = lerpAngle(sim.yaw, anc.sign > 0 ? 0 : Math.PI, Math.min(1, dt * 8));
+                sim.walkDistance += step;
+                sim.pose = 'walking';
+              }
+            } else {
+              const dx = anc.windowX - sim.x;
+              const dz = anc.windowZ - sim.z;
+              const d = Math.hypot(dx, dz);
+              if (d > 0.14) {
+                const step = Math.min(d, speed * dt);
+                sim.x += (dx / d) * step;
+                sim.z += (dz / d) * step;
+                sim.yaw = lerpAngle(sim.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
+                sim.walkDistance += step;
+                sim.pose = 'walking';
+              } else {
+                sim.x = anc.windowX;
+                sim.z = anc.windowZ;
+                sim.yaw = lerpAngle(sim.yaw, (anc.sign > 0 ? Math.PI : 0) + 0.35, Math.min(1, dt * 6));
+                sim.pose = 'window_wait';
+              }
+            }
+          }
+        }
+
+        sim.rig.applyPose({
+          pose: sim.pose,
+          x: sim.x,
+          z: sim.z,
+          yaw: sim.yaw,
+          railSide: sim.railSide,
+          walkDistance: sim.walkDistance,
+          time: tSec,
+          soundOrigin,
+          haloColor: STATUS_COLORS[g.status],
+          showHalo: sim.rig.root.visible,
+          reducedMotion,
+        });
+
+        if (sim.rig.root.visible && (!followActor || g.room === selectedRoom || g.mode === 'hear')) {
+          followActor = { x: sim.x, z: sim.z, yaw: sim.yaw, pose: sim.pose };
+        }
+
+        // If a staff member (g.helper) is assigned to this guest, walk a uniform-vest rescuer along clear corridor!
+        if (g.helper && g.status !== 'safe') {
+          activeStaffGuestIds.add(g.id);
+          let st = liveStaff.get(g.id);
+          const startExit: 'A' | 'B' = smokeSet.has('A') ? 'B' : 'A';
+          const startX = zoneToX(startExit, layout);
+          const staffZ = -anc.sign * 0.28;
+          if (!st) {
+            const rig = createPerson({ role: 'staff', castShadow: !isSoftwareGl });
+            actorsGroup.add(rig.root);
+            st = {
+              guestId: g.id,
+              rig,
+              x: startX,
+              z: staffZ,
+              yaw: startExit === 'B' ? -Math.PI / 2 : Math.PI / 2,
+              walkDistance: 0,
+            };
+            liveStaff.set(g.id, st);
+          }
+          const targetX = anc.doorX + (startExit === 'B' ? 0.55 : -0.55);
+          const dx = targetX - st.x;
+          const speed = 1.65;
+          let pose: PersonPose = 'standing';
+          if (Math.abs(dx) > 0.18) {
+            const dir = dx > 0 ? 1 : -1;
+            const nextX = st.x + dir * speed * dt;
+            if (!smokeSet.has(xToZone(nextX, layout))) {
+              const step = Math.min(Math.abs(dx), speed * dt);
+              st.x += dir * step;
+              st.yaw = lerpAngle(st.yaw, dir > 0 ? Math.PI / 2 : -Math.PI / 2, Math.min(1, dt * 8));
+              st.walkDistance += step;
+              pose = 'walking';
+            }
+          } else {
+            st.yaw = lerpAngle(st.yaw, anc.sign > 0 ? 0 : Math.PI, Math.min(1, dt * 8));
+          }
+          st.rig.root.visible = true;
+          st.rig.applyPose({
+            pose,
+            x: st.x,
+            z: st.z,
+            yaw: st.yaw,
+            walkDistance: st.walkDistance,
+            time: tSec,
+            haloColor: 0xffa63a,
+            showHalo: true,
+            reducedMotion,
+          });
+        }
+      }
+
+      // Clean up staff rescuers no longer assigned
+      for (const [gid, st] of liveStaff.entries()) {
+        if (!activeStaffGuestIds.has(gid)) {
+          actorsGroup.remove(st.rig.root);
+          st.rig.dispose();
+          liveStaff.delete(gid);
+        }
+      }
+
+      return { safeTickA, safeTickB, followActor };
+    };
+
     const tick = () => {
       if (!isRunning()) return;
       const now = performance.now();
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      const dt = Math.min(0.08, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
-
-      if (propsRef.current.autoplay && !reducedMotion) {
-        autoplayTime += dt;
-        syncDynamic();
-      }
-
-      // Wall-by-wall build reveal animation
-      if (wallBuildElapsed < 2.2) {
-        wallBuildElapsed += dt;
-        for (const w of wallParts) {
-          const delay = w.order * 0.08;
-          const t = THREE.MathUtils.clamp((wallBuildElapsed - delay) / 0.36, 0, 1);
-          const eased = 1 - Math.pow(1 - t, 3);
-          const sy = Math.max(0.001, eased);
-          w.mesh.scale.y = sy;
-          w.mesh.position.y = w.targetY * sy;
-        }
-      }
-
-      // Smoke cloud growth (over ~2 seconds) & slow drift
       const tSec = now * 0.001;
-      for (const unit of smokeUnits.values()) {
-        if (unit.active) {
-          unit.growth = reducedMotion ? 1 : Math.min(1, unit.growth + dt / 2.0);
-        } else {
-          unit.growth = reducedMotion ? 0 : Math.max(0, unit.growth - dt / 0.8);
+      const p = propsRef.current;
+
+      occupiedSet.clear();
+      litPhoneSet.clear();
+      doorTargets.clear();
+
+      // Wall-by-wall build reveal animation (floor plan import)
+      if (wallBuildElapsed < 2.2 && builtHotel) {
+        wallBuildElapsed += dt;
+        builtHotel.setWallBuildProgress(wallBuildElapsed);
+      }
+
+      const inStoryMode = p.autoplay || p.storyTime != null;
+      let activeSmoke: Zone[] = p.smoke;
+      let safeTickA = false;
+      let safeTickB = false;
+      let focusRoom: string | null = p.selectedRoom ?? null;
+      let wantCamLerp = false;
+
+      if (inStoryMode) {
+        // Hide live-drill guests & sound-walker during story playback
+        walkerPerson.root.visible = false;
+        for (const sim of liveGuests.values()) sim.rig.root.visible = false;
+        for (const st of liveStaff.values()) st.rig.root.visible = false;
+
+        if (p.autoplay && p.storyTime == null && !reducedMotion) {
+          autoplayElapsed = (autoplayElapsed + dt) % STORY_DURATION;
         }
-        unit.group.visible = unit.growth > 0.005;
-        if (unit.group.visible) {
-          const g = unit.growth;
-          const glowMat = unit.amberGlow.material as THREE.MeshBasicMaterial;
-          const flicker = reducedMotion ? 1 : 0.88 + 0.12 * Math.sin(tSec * 3.1);
-          glowMat.opacity = g * 0.85 * flicker;
-          for (const puff of unit.puffs) {
-            const driftX = reducedMotion ? 0 : Math.sin(tSec * puff.speed + puff.phase) * 0.22;
-            const driftZ = reducedMotion ? 0 : Math.cos(tSec * puff.speed * 0.8 + puff.phase) * 0.18;
-            const rise = reducedMotion ? 0 : ((tSec * 0.18 + puff.phase) % 1) * 0.35;
-            puff.sprite.position.set(puff.baseX + driftX, puff.baseY * (0.35 + 0.65 * g) + rise, puff.baseZ + driftZ);
-            const sc = puff.baseScale * (0.3 + 0.7 * g);
-            puff.sprite.scale.set(sc, sc * 0.84, 1);
-            puff.sprite.material.opacity = g * 0.44;
+        const stTime = p.storyTime != null ? p.storyTime : reducedMotion ? 14 : autoplayElapsed;
+        const sf = storyStateAt(stTime, p.layout);
+
+        activeSmoke = sf.smoke;
+        focusRoom = sf.room;
+        occupiedSet.add(sf.room);
+        if (sf.phoneLit) litPhoneSet.add(sf.room);
+        doorTargets.set(sf.room, sf.doorOpen);
+        safeTickB = sf.safeTick;
+        setRouteVisual(sf.route, sf.room, p.layout);
+
+        storyGuest.root.visible = sf.guest.visible;
+        storyGuest.applyPose({
+          pose: sf.guest.pose,
+          x: sf.guest.x,
+          z: sf.guest.z,
+          yaw: sf.guest.yaw,
+          railSide: sf.guest.railSide,
+          walkDistance: sf.guest.walkDistance,
+          time: stTime,
+          soundOrigin: sf.soundOrigin,
+          haloColor: sf.safeTick ? 0x52c443 : 0x5ed64f,
+          showHalo: true,
+          reducedMotion,
+        });
+
+        storyStaff.root.visible = sf.staff.visible;
+        if (sf.staff.visible) {
+          storyStaff.applyPose({
+            pose: sf.staff.pose,
+            x: sf.staff.x,
+            z: sf.staff.z,
+            yaw: sf.staff.yaw,
+            walkDistance: sf.staff.walkDistance,
+            time: stTime,
+            haloColor: 0xffa63a,
+            showHalo: true,
+            reducedMotion,
+          });
+        }
+
+        // Story camera choreography ('cinema' on /?story vs 'high' overview on Home hero)
+        const camMode = p.storyCamera ?? (p.storyTime != null ? 'cinema' : 'high');
+        if (camMode === 'cinema' && !userInteracting) {
+          wantCamLerp = true;
+          const anc = roomAnchors(sf.room, p.layout);
+          if (sf.cameraBeat === 'high') {
+            _camPos.copy(overviewPos);
+            _camTarget.copy(overviewTarget);
+          } else if (sf.cameraBeat === 'bed') {
+            _camPos.set(anc.cx + 1.4, 3.8, anc.bedZ + anc.sign * 2.8);
+            _camTarget.set(anc.bedX + 0.35, 0.72, anc.bedZ);
+          } else if (sf.cameraBeat === 'shoulder') {
+            const backX = -Math.sin(sf.guest.yaw);
+            const backZ = -Math.cos(sf.guest.yaw);
+            _camPos.set(sf.guest.x + backX * 2.7, 2.95, sf.guest.z + backZ * 2.2 + anc.sign * 1.4);
+            _camTarget.set(sf.guest.x + Math.sin(sf.guest.yaw) * 1.4, 1.05, sf.guest.z + Math.cos(sf.guest.yaw) * 0.6);
+          } else if (sf.cameraBeat === 'window') {
+            _camPos.set(anc.windowX + 1.5, 3.2, anc.windowZ + anc.sign * 2.5);
+            _camTarget.set(anc.windowX - 0.15, 0.65, anc.windowZ - anc.sign * 0.2);
+          } else {
+            // 'stairs' beat
+            const bx = zoneToX('B', p.layout);
+            _camPos.set(sf.guest.x - 2.4, 4.4, 4.8);
+            _camTarget.set((sf.guest.x + bx) * 0.5, 0.9, 0);
+          }
+        }
+      } else {
+        // Normal / Live Drill / Sound Walk mode
+        storyGuest.root.visible = false;
+        storyStaff.root.visible = false;
+
+        if (p.walker) {
+          // Sound Walk articulated blind guest
+          for (const sim of liveGuests.values()) sim.rig.root.visible = false;
+          for (const st of liveStaff.values()) st.rig.root.visible = false;
+
+          const cols = layoutColumns(p.layout);
+          const tx = columnToX(p.walker.x, cols);
+          const tz = p.walker.z * HALF_CORR;
+          if (!walkerInit || reducedMotion) {
+            walkerCurX = tx;
+            walkerCurZ = tz;
+            walkerCurYaw = p.walker.facing;
+            walkerInit = true;
+          } else {
+            const nx = THREE.MathUtils.damp(walkerCurX, tx, 9, dt);
+            const nz = THREE.MathUtils.damp(walkerCurZ, tz, 9, dt);
+            walkerDist += Math.hypot(nx - walkerCurX, nz - walkerCurZ);
+            walkerCurX = nx;
+            walkerCurZ = nz;
+            walkerCurYaw = lerpAngle(walkerCurYaw, p.walker.facing, 1 - Math.exp(-10 * dt));
+          }
+          const moving = Math.hypot(tx - walkerCurX, tz - walkerCurZ) > 0.04;
+          if (p.selectedRoom && isRoom(p.selectedRoom, p.layout)) {
+            occupiedSet.add(p.selectedRoom);
+            doorTargets.set(p.selectedRoom, 1);
+          }
+          const walkExitOrigin = p.route?.kind === 'go' ? { x: zoneToX(p.route.exit, p.layout), z: 0 } : null;
+          walkerPerson.root.visible = true;
+          walkerPerson.applyPose({
+            pose: moving ? 'walking' : 'standing',
+            x: walkerCurX,
+            z: walkerCurZ,
+            yaw: walkerCurYaw,
+            walkDistance: walkerDist,
+            time: tSec,
+            soundOrigin: walkExitOrigin,
+            haloColor: 0x5ed64f,
+            showHalo: true,
+            reducedMotion,
+          });
+        } else {
+          walkerPerson.root.visible = false;
+          walkerInit = false;
+          const res = updateLiveGuests(dt, tSec, p.layout, p.smoke, p.guests ?? []);
+          safeTickA = res.safeTickA;
+          safeTickB = res.safeTickB;
+
+          if (p.cameraMode === 'follow' && res.followActor && !userInteracting) {
+            wantCamLerp = true;
+            const fa = res.followActor;
+            if (fa.pose === 'asleep' || fa.pose === 'window_wait') {
+              _camPos.set(fa.x + 1.8, 4.0, fa.z + 3.2);
+              _camTarget.set(fa.x, 0.7, fa.z);
+            } else {
+              const bx = -Math.sin(fa.yaw);
+              const bz = -Math.cos(fa.yaw);
+              _camPos.set(fa.x + bx * 2.8, 3.2, fa.z + bz * 2.2 + 1.8);
+              _camTarget.set(fa.x + Math.sin(fa.yaw) * 1.1, 1.0, fa.z);
+            }
+          } else if (p.cameraMode === 'floor' && !userInteracting) {
+            wantCamLerp = true;
+            _camPos.copy(overviewPos);
+            _camTarget.copy(overviewTarget);
           }
         }
       }
 
-      // Route drawing, light flow, and old-route fade
+      // Position pooled non-shadow bedside warm room light on active room
+      if (focusRoom && isRoom(focusRoom, p.layout)) {
+        const anc = roomAnchors(focusRoom, p.layout);
+        const alarmOn = activeSmoke.length > 0;
+        focusRoomLight.position.set(anc.tableX, 1.15, anc.tableZ);
+        focusRoomLight.color.setHex(alarmOn ? 0xff6b38 : 0xffc675);
+        focusRoomLight.intensity = alarmOn ? 2.1 : 2.6;
+      } else {
+        focusRoomLight.intensity = 0;
+      }
+
+      // Smoothly move camera when in cinema or follow mode
+      if (wantCamLerp) {
+        const k = reducedMotion ? 1 : 1 - Math.exp(-3.4 * dt);
+        camera.position.lerp(_camPos, k);
+        controls.target.lerp(_camTarget, k);
+      }
+
+      controls.update();
+
+      // Update fire, rising embers, smoke ceiling layers, and hotel visual states
+      if (fireSystem) {
+        fireSystem.update(dt, tSec, activeSmoke, camera.quaternion, reducedMotion);
+      }
+      if (builtHotel && fireSystem) {
+        builtHotel.updateVisuals({
+          dt,
+          time: tSec,
+          alarm: activeSmoke.length > 0,
+          smokeIntensity: fireSystem.smokeIntensity,
+          occupiedRooms: occupiedSet,
+          litPhoneRooms: litPhoneSet,
+          doorTargets,
+          safeTickA,
+          safeTickB,
+          reducedMotion,
+        });
+      }
+
+      // Route ribbon directional light flow, drawing & old-route fade
       for (let i = activeRoutes.length - 1; i >= 0; i--) {
         const r = activeRoutes[i];
-        if (!reducedMotion) {
-          r.tex.offset.x -= dt * 0.9;
-        }
+        if (!reducedMotion) r.tex.offset.x -= dt * 0.9;
         if (r.fading) {
           r.opacity = reducedMotion ? 0 : Math.max(0, r.opacity - dt / 0.55);
           r.mat.opacity = r.opacity;
@@ -1073,46 +1072,6 @@ export default function Twin(props: TwinProps) {
         }
       }
 
-      // Guest pulsing halos
-      for (const gv of guestVisuals) {
-        const pulse = reducedMotion ? 0.5 : (Math.sin(tSec * 2.6 + gv.phase) + 1) * 0.5;
-        const sc = 0.88 + pulse * 0.38;
-        gv.halo.scale.set(sc, sc, 1);
-        gv.haloMat.opacity = 0.78 - pulse * 0.4;
-      }
-
-      // Live walker figure (for Sound Walk)
-      const wProp = propsRef.current.walker;
-      if (wProp) {
-        const cols = layoutColumns(propsRef.current.layout);
-        const targetX = columnToX(wProp.x, cols);
-        const targetZ = wProp.z * (CORR_D / 2);
-        if (!walkerInitialized || reducedMotion) {
-          walkerCurX = targetX;
-          walkerCurZ = targetZ;
-          walkerCurYaw = wProp.facing;
-          walkerInitialized = true;
-        } else {
-          walkerCurX = THREE.MathUtils.damp(walkerCurX, targetX, 9, dt);
-          walkerCurZ = THREE.MathUtils.damp(walkerCurZ, targetZ, 9, dt);
-          // Shortest angular delta
-          let diff = wProp.facing - walkerCurYaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          walkerCurYaw += diff * (1 - Math.exp(-10 * dt));
-        }
-        walkerGroup.visible = true;
-        walkerGroup.position.set(walkerCurX, 0, walkerCurZ);
-        walkerGroup.rotation.y = walkerCurYaw;
-        const wp = reducedMotion ? 0.5 : (Math.sin(tSec * 3.0) + 1) * 0.5;
-        walkerHalo.scale.set(0.9 + wp * 0.35, 0.9 + wp * 0.35, 1);
-        walkerHaloMat.opacity = 0.8 - wp * 0.4;
-      } else {
-        walkerGroup.visible = false;
-        walkerInitialized = false;
-      }
-
-      controls.update();
       renderer.render(scene, camera);
       scheduleNext(tick);
     };
@@ -1154,47 +1113,46 @@ export default function Twin(props: TwinProps) {
       ro.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       reducedMotionQuery.removeEventListener('change', onMotionChange);
+      controls.removeEventListener('start', onControlStart);
+      controls.removeEventListener('end', onControlEnd);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       controls.dispose();
-      disposeObject(buildingGroup);
-      disposeObject(smokeGroup);
-      disposeObject(routeGroup);
-      disposeObject(guestGroup);
-      disposeObject(lampAccentGroup);
-      disposeObject(hitGroup);
-      disposeObject(walkerGroup);
+      clearRoutes();
+      disposeLiveActors();
+      storyGuest.dispose();
+      storyStaff.dispose();
+      walkerPerson.dispose();
+      builtHotel?.dispose();
+      fireSystem?.dispose();
+      textures.dispose();
       tableGeo.dispose();
       tableMat.dispose();
-      smokeCloudTex.dispose();
-      amberGlowTex.dispose();
-      warmLampGlowTex.dispose();
       envTex.dispose();
       renderer.dispose();
       container.innerHTML = '';
     };
   }, [webglOk]);
 
-  // Rebuild architecture when layout changes or buildSeed increments
+  // Rebuild hotel when layout or floor-plan import buildSeed changes
   useEffect(() => {
     const sync = sceneSyncRef.current;
     if (!sync) return;
     const animate = (props.buildSeed ?? 0) !== prevBuildSeedRef.current;
     prevBuildSeedRef.current = props.buildSeed ?? 0;
     sync.rebuildLayout(props.layout, animate);
-    sync.syncDynamic();
+    sync.syncRouteAndStatic();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutKey, props.buildSeed]);
 
-  // Update dynamic smoke, route, guests without rebuilding geometry
-  const smokeKey = props.smoke.join(',');
-  const routeKey = props.route ? `${props.route.kind}:${props.route.kind === 'go' ? props.route.exit + props.route.path.join('-') : 'stay'}` : 'none';
-  const guestsKey = (props.guests ?? []).map((g) => `${g.id}:${g.room}:${g.status}`).join('|');
-
+  // Update route visual immediately when route or selectedRoom changes
+  const routeKey = props.route
+    ? `${props.route.kind}:${props.route.kind === 'go' ? props.route.exit + props.route.path.join('-') : 'stay'}`
+    : 'none';
   useEffect(() => {
-    sceneSyncRef.current?.syncDynamic();
-  }, [smokeKey, routeKey, guestsKey, props.selectedRoom, props.autoplay]);
+    sceneSyncRef.current?.syncRouteAndStatic();
+  }, [routeKey, props.selectedRoom, props.autoplay, props.storyTime]);
 
   if (!webglOk) {
     return (
@@ -1215,7 +1173,7 @@ export default function Twin(props: TwinProps) {
     <div
       ref={mountRef}
       aria-hidden="true"
-      className={`relative w-full overflow-hidden rounded-xl bg-[#111412] ${props.onZone ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} ${props.className ?? 'h-64 sm:h-80'}`}
+      className={`relative w-full overflow-hidden rounded-xl bg-[#0d1210] ${props.onZone ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} ${props.className ?? 'h-64 sm:h-80'}`}
     />
   );
 }
