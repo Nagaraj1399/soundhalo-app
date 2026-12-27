@@ -270,8 +270,13 @@ export function Club({
     const gl = renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-    const isSoftware = /swiftshader|llvmpipe|software/i.test(gpuStr);
-    const maxInstancedCrowd = isSoftware && !fullCrowd ? 48 : 80;
+    const isSoftware = /swiftshader|llvmpipe|software|basic render/i.test(gpuStr);
+    // No graphics chip: draw fewer pixels and no shadows, so the show still moves
+    if (isSoftware && !fullCrowd) {
+      renderer.setPixelRatio(0.6);
+      renderer.shadowMap.enabled = false;
+    }
+    const maxInstancedCrowd = 80;
     const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     const scene = new THREE.Scene();
@@ -950,6 +955,7 @@ export function Club({
     const filmRigs: PersonRig[] = [];
     let rigsOn = fullCrowd || (niceCrowd && !isSoftware && window.matchMedia('(pointer: fine)').matches);
     let slowMs = 16;
+    let eased = false;
     if (rigsOn) {
       const shirts = [0x31485f, 0x7d3040, 0xd9d2c4, 0x2f5d50, 0xb9853a, 0x23252b, 0x5a4a78, 0xa3543c, 0x8fa7b8, 0x6b2f55];
       const pants = [0x1d2430, 0x2b2b30, 0x3b3f4a, 0x4a3b30, 0x15171b];
@@ -1077,12 +1083,16 @@ export function Club({
         return;
       }
       const dt = Math.min(0.08, Math.max(0.001, (nowMs - prevMs) / 1000));
-      if (rigsOn && !fullCrowd && elapsed > 1.5) {
-        slowMs += (Math.min(200, nowMs - prevMs) - slowMs) * 0.05;
-        if (slowMs > 48) { // under about 20 frames a second: use the light crowd
+      const gap = nowMs - prevMs;
+      if (!fullCrowd && !eased && elapsed > 1.5 && gap < 400) { // longer gaps are a window in the background
+        slowMs += (gap - slowMs) * 0.05;
+        if (slowMs > 48) { // under about 20 frames a second: light crowd, fewer pixels, no shadows
+          eased = true;
           rigsOn = false;
           for (const rig of filmRigs) rig.root.visible = false;
           for (const m of allCrowdMeshes) m.visible = true;
+          renderer.setPixelRatio(Math.min(renderer.getPixelRatio(), 0.75));
+          keyLight.castShadow = false;
         }
       }
       prevMs = nowMs;

@@ -24,6 +24,9 @@ export default function HaloStage({ plan, onReady }: { plan: HaloPlan; onReady: 
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const gpu = renderer.getContext().getExtension('WEBGL_debug_renderer_info');
+    const gpuName = gpu ? String(renderer.getContext().getParameter(gpu.UNMASKED_RENDERER_WEBGL)) : '';
+    if (/swiftshader|llvmpipe|software|basic render/i.test(gpuName)) renderer.setPixelRatio(0.7);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.domElement.style.display = 'block';
     host.appendChild(renderer.domElement);
