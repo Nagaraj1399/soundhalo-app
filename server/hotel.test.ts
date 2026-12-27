@@ -531,3 +531,158 @@ test('help at any time works without an alarm, assigns free staff, allows cancel
   }
 });
 
+test('tsunami requires a safe place before alerting, keeps noStairs guests at door with first helper, and All clear ends earthquake/tsunami', async () => {
+  const { base, close } = await startTestServer();
+  try {
+    const { code, key } = (await (await fetch(`${base}/api/hotel`, { method: 'POST' })).json()) as {
+      code: string;
+      key: string;
+    };
+    await fetch(`${base}/api/hotel/${code}/duty`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, names: 'Ravi, Meera' }),
+    });
+    const gWalk = (await (
+      await fetch(`${base}/api/hotel/${code}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: '209', mode: 'hear' }),
+      })
+    ).json()) as { token: string };
+    const gWheel = (await (
+      await fetch(`${base}/api/hotel/${code}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: '210', mode: 'see', noStairs: true }),
+      })
+    ).json()) as { token: string };
+
+    // Refused until tsunami safe place is set
+    const blocked = await fetch(`${base}/api/hotel/${code}/hazard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, hazard: 'tsunami' }),
+    });
+    assert.equal(blocked.status, 400);
+
+    // Set upper floor 5
+    const setPlan = await fetch(`${base}/api/hotel/${code}/tsunami-plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, plan: { kind: 'upper_floor', floor: '5' } }),
+    });
+    assert.equal(setPlan.status, 200);
+
+    // Start tsunami alert
+    const startTs = await fetch(`${base}/api/hotel/${code}/hazard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, hazard: 'tsunami' }),
+    });
+    assert.equal(startTs.status, 200);
+
+    const vWalk = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${gWalk.token}`);
+    assert.equal(vWalk.alarm, true);
+    assert.equal(vWalk.hazard, 'tsunami');
+    assert.equal(vWalk.route?.kind, 'go');
+    assert.equal(vWalk.route?.kind === 'go' && vWalk.route.exit, 'A');
+
+    const vWheel = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${gWheel.token}`);
+    assert.equal(vWheel.alarm, true);
+    assert.equal(vWheel.route?.kind, 'stay');
+    assert.equal(vWheel.helper, 'Ravi');
+
+    // Start earthquake alert
+    const startEq = await fetch(`${base}/api/hotel/${code}/hazard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, hazard: 'earthquake' }),
+    });
+    assert.equal(startEq.status, 200);
+    const vEq = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${gWalk.token}`);
+    assert.equal(vEq.hazard, 'earthquake');
+    assert.equal(vEq.alarm, true);
+    assert.ok(typeof vEq.hazardStartedAt === 'number');
+
+    // All clear ends earthquake cleanly
+    const clr = await fetch(`${base}/api/hotel/${code}/clear`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    });
+    assert.equal(clr.status, 200);
+    const vClr = await readFirstEvent<GuestView>(`${base}/api/hotel/${code}/stream?token=${gWalk.token}`);
+    assert.equal(vClr.alarm, false);
+    assert.equal(vClr.hazard, 'fire');
+  } finally {
+    await close();
+  }
+});
+
+test('official tsunami alert triggers pending countdown and respects Stop, this is wrong or Tell them now', async () => {
+  const { createOfficialFeedPoller } = await import('./official');
+  const recent = new Date().toUTCString();
+  const mockXml = `<rss version="2.0"><channel><item>
+    <title>Tsunami warning for Goa coast</title>
+    <pubDate>${recent}</pubDate>
+    <link>https://sachet.ndma.gov.in/cap/goa-1</link>
+  </item></channel></rss>`;
+
+  const poller = createOfficialFeedPoller({
+    fetchFn: (async () => new Response(mockXml, { status: 200 })) as typeof fetch,
+    pollMs: 60_000,
+  });
+
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+  registerHotelRoutes(app, { officialPoller: poller, autoAlertMs: 60_000 });
+  const srv = await new Promise<{ base: string; close: () => Promise<void> }>((resolve) => {
+    const server = app.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      resolve({
+        base: `http://127.0.0.1:${port}`,
+        close: () => new Promise<void>((res) => server.close(() => res())),
+      });
+    });
+  });
+
+  try {
+    const { code, key } = (await (await fetch(`${srv.base}/api/hotel`, { method: 'POST' })).json()) as {
+      code: string;
+      key: string;
+    };
+    await poller.refreshNow();
+
+    const s1 = await readFirstEvent<StaffView>(`${srv.base}/api/hotel/${code}/stream?key=${key}`);
+    assert.equal(s1.state, 'Goa');
+    assert.equal(s1.official.ok, true);
+    assert.equal(s1.official.items.length, 1);
+    assert.ok(s1.pendingOfficial !== null);
+
+    // Dismiss ('Stop, this is wrong') cancels the countdown without alerting guests
+    const dismiss = await fetch(`${srv.base}/api/hotel/${code}/official/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+    });
+    assert.equal(dismiss.status, 200);
+    const s2 = await readFirstEvent<StaffView>(`${srv.base}/api/hotel/${code}/stream?key=${key}`);
+    assert.equal(s2.pendingOfficial, null);
+    assert.equal(s2.alarm, false);
+
+    // Siren check answers from feed and reminds to ask staff
+    const check = (await (await fetch(`${srv.base}/api/hotel/${code}/siren-check?key=${key}`)).json()) as {
+      ok: boolean;
+      headline: string;
+      detail: string;
+    };
+    assert.equal(check.ok, true);
+    assert.ok(check.headline.includes('Goa'));
+  } finally {
+    poller.stop();
+    await srv.close();
+  }
+});
+
+

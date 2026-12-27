@@ -6,7 +6,6 @@ import {
   isRoom,
   layoutRooms,
   routeSteps,
-  spokenRoute,
   type GuestMode,
   type GuestView,
   type HelpReason,
@@ -22,8 +21,10 @@ import {
   feelSummary,
   supportsVibration,
   type FeelLesson,
+  type FeelOptions,
   type FeelSegment,
 } from '../shared/feel';
+import { describeHazard, type Hazard } from '../shared/hazard';
 import {
   createWalk,
   resetForNextExit,
@@ -252,6 +253,17 @@ export function HotelGuest({
   const [askError, setAskError] = useState<string | null>(null);
   const stopAskRef = useRef<((cancel?: boolean) => void) | null>(null);
 
+  // 'Is this siren real?' check state (covered screen only)
+  const [sirenChecking, setSirenChecking] = useState(false);
+  const [sirenResult, setSirenResult] = useState<{
+    ok: boolean;
+    sampleLabel?: string;
+    headline: string;
+    detail: string;
+    items: { id: string; title: string; publishedAt: number; link: string }[];
+  } | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const spoken = useRef<string | null>(null);
   const alarmAt = useRef(0);
   const helperRef = useRef<string | null>(null);
@@ -381,8 +393,33 @@ export function HotelGuest({
   }, [clearWalkTimers]);
 
   const route = view?.route ?? null;
+  const hazard: Hazard = view?.hazard ?? 'fire';
+  const hazardStartedAt = view?.hazardStartedAt ?? null;
   const danger = !!view?.alarm && !view.safe && !!route;
-  const words = danger && route ? route.steps.join('|') : null;
+
+  // Tick every 1 second during an earthquake so the 45-second drop/cover/hold phase transitions automatically
+  useEffect(() => {
+    if (!danger || hazard !== 'earthquake' || !hazardStartedAt) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [danger, hazard, hazardStartedAt]);
+
+  const elapsedMs = hazard === 'earthquake' && hazardStartedAt ? Math.max(0, nowMs - hazardStartedAt) : 0;
+  const info =
+    danger && route
+      ? describeHazard({
+          hazard,
+          route,
+          lang,
+          changed: routeChangedRef.current,
+          noStairs: activeNoStairs,
+          tsunamiPlan: view?.tsunamiPlan ?? null,
+          elapsedMs,
+        })
+      : null;
+
+  const words = danger && route && info ? `${hazard}|${info.phase}|${info.steps.join('|')}` : null;
   const helper = view?.helper ?? null;
   helperRef.current = helper;
   alarmRef.current = !!view?.alarm;
@@ -628,19 +665,38 @@ export function HotelGuest({
     return () => window.removeEventListener('keydown', onKey);
   }, [handleWalkStep, handleWalkTurn, view?.alarm, walk]);
 
-  // Real fire alarm loop: speech + HRTF chime for 'hear', vibration pattern loop for 'feel', visual wake frame for 'see'
+  // Real alarm loop: speech + HRTF chime for 'hear', vibration pattern loop for 'feel', visual wake frame for 'see'
   useEffect(() => {
-    if (!words || !route) {
+    if (!words || !route || !info) {
       spoken.current = null;
       routeChangedRef.current = false;
       if ('speechSynthesis' in window) speechSynthesis.cancel();
       navigator.vibrate?.(0);
       return;
     }
-    const changed = spoken.current !== null && spoken.current !== words;
+    const prevKey = spoken.current;
+    const prevHazard = prevKey ? prevKey.split('|')[0] : null;
+    const prevPhase = prevKey ? prevKey.split('|')[1] : null;
+    const changed = prevKey !== null && prevKey !== words && prevHazard === hazard && prevPhase === info.phase;
     routeChangedRef.current = changed;
-    if (!changed) alarmAt.current = Date.now();
+    if (!prevKey) alarmAt.current = Date.now();
     spoken.current = words;
+
+    const feelOpts: FeelOptions = {
+      hazard,
+      quakeHold: info.phase === 'quake_hold',
+      tsunamiPlan: view?.tsunamiPlan ?? null,
+    };
+
+    const currentInfo = describeHazard({
+      hazard,
+      route,
+      lang,
+      changed,
+      noStairs: activeNoStairs,
+      tsunamiPlan: view?.tsunamiPlan ?? null,
+      elapsedMs,
+    });
 
     let speakTimer: number | null = null;
     let chimeInterval: number | null = null;
@@ -655,10 +711,10 @@ export function HotelGuest({
 
     // Deafblind 'feel' mode: exact tactile vibration pattern loop
     if (activeMode === 'feel') {
-      const firstPattern = feelPattern(route, changed);
-      const repeatPattern = feelPattern(route, false);
-      const firstCycle = feelCycleMs(route, changed);
-      const repeatCycle = feelCycleMs(route, false);
+      const firstPattern = feelPattern(route, changed, feelOpts);
+      const repeatPattern = feelPattern(route, false, feelOpts);
+      const firstCycle = feelCycleMs(route, changed, feelOpts);
+      const repeatCycle = feelCycleMs(route, false, feelOpts);
 
       navigator.vibrate?.(firstPattern);
       let loopTimer: number | null = null;
@@ -679,7 +735,7 @@ export function HotelGuest({
     }
 
     const startDirectionalChimes = () => {
-      if (cancelled || activeMode !== 'hear' || route.kind !== 'go') return;
+      if (cancelled || activeMode !== 'hear' || route.kind !== 'go' || currentInfo.phase === 'quake_hold') return;
       stopChimes();
       const side = route.side;
       const fireChimeIfQuiet = () => {
@@ -701,7 +757,18 @@ export function HotelGuest({
           if (cancelled || spoken.current !== words) return;
           const h = helperRef.current;
           const helpLine = h ? (lang === 'hi' ? ` ${h} आपकी मदद के लिए आ रहे हैं।` : ` ${h} is coming to help you.`) : '';
-          say(spokenRoute(route, changed && first, lang) + helpLine, () => {
+          const freshSpoken = first
+            ? currentInfo.spoken
+            : describeHazard({
+                hazard,
+                route,
+                lang,
+                changed: false,
+                noStairs: activeNoStairs,
+                tsunamiPlan: view?.tsunamiPlan ?? null,
+                elapsedMs: info.phase === 'quake_hold' ? 0 : elapsedMs,
+              }).spoken;
+          say(freshSpoken + helpLine, () => {
             startDirectionalChimes();
           });
         }, changed && first ? 0 : 3200);
@@ -716,7 +783,7 @@ export function HotelGuest({
       stopChimes();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [words, activeMode]);
+  }, [words, activeMode, lang]);
 
   useEffect(() => {
     if (!helper || !danger) return;
@@ -930,47 +997,82 @@ export function HotelGuest({
     }
   };
 
+  const checkSiren = async () => {
+    if (!token) return;
+    setError(null);
+    setSirenChecking(true);
+    try {
+      const r = await fetch(`/api/hotel/${code}/siren-check?token=${encodeURIComponent(token)}`);
+      const b = (await r.json()) as {
+        ok: boolean;
+        sampleLabel?: string;
+        headline: string;
+        detail: string;
+        items: { id: string; title: string; publishedAt: number; link: string }[];
+        error?: string;
+      };
+      if (!r.ok) throw new Error(b.error ?? 'Could not check the official feed.');
+      setSirenResult(b);
+      if (activeMode === 'hear') {
+        say(`${b.headline} ${b.detail}`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not check the official feed.');
+    } finally {
+      setSirenChecking(false);
+    }
+  };
+
   // --- LIVE ALERT SCREEN: Fits cleanly on 390 x 700 and inside the drill iframe without cutting off main button ---
-  if (danger && route) {
-    const stay = route.kind === 'stay';
-    const segs = activeMode === 'feel' ? feelSegments(route, routeChangedRef.current) : null;
+  if (danger && route && info) {
+    const stay = info.phase === 'stay';
+    const isQuakeHold = info.phase === 'quake_hold';
+    const feelOpts: FeelOptions = {
+      hazard,
+      quakeHold: isQuakeHold,
+      tsunamiPlan: view?.tsunamiPlan ?? null,
+    };
+    const segs = activeMode === 'feel' ? feelSegments(route, routeChangedRef.current, feelOpts) : null;
+    const alertBg =
+      hazard === 'tsunami' ? '#0C4A6E' : isQuakeHold ? '#78350F' : '#8E1F19';
     return (
       <div
         className="on-signal flex min-h-screen flex-col justify-between gap-3 p-4 text-white sm:gap-5 sm:p-6"
-        style={{ background: '#8E1F19' }}
+        style={{ background: alertBg }}
       >
         {activeMode === 'see' && <div aria-hidden="true" className="wake-frame pointer-events-none fixed inset-0" />}
         <div className="space-y-3" aria-live={activeMode === 'hear' ? 'off' : 'assertive'}>
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold sm:text-base">
             <span>{hi ? 'कमरा' : 'Room'} {view?.room}</span>
-            {activeNoStairs && (
-              <span className="rounded bg-white/20 px-2 py-0.5 text-xs font-bold">Cannot use stairs</span>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isQuakeHold && (
+                <span className="rounded bg-black/30 px-2 py-0.5 text-xs font-bold tabular-nums">
+                  {hi ? `रुकें: ${info.holdSecondsLeft} सेकंड` : `Hold: ${info.holdSecondsLeft} s`}
+                </span>
+              )}
+              {activeNoStairs && (
+                <span className="rounded bg-white/20 px-2 py-0.5 text-xs font-bold">Cannot use stairs</span>
+              )}
+            </div>
           </div>
           <h1 className="font-display text-4xl font-extrabold leading-none sm:text-5xl">
-            {hi ? (stay ? 'अंदर रहें' : 'अभी निकलें') : stay ? 'Stay inside' : 'Leave now'}
+            {info.heading}
           </h1>
           <ol className="space-y-1.5 sm:space-y-2.5">
-            {routeSteps(route, lang).map((s, i) => (
+            {info.steps.map((s, i) => (
               <li key={s} className="flex gap-2.5 text-xl font-bold leading-snug sm:text-2xl">
                 <span aria-hidden="true">{i + 1}</span>
                 <span>{s}</span>
               </li>
             ))}
           </ol>
-          <p className="text-sm font-medium sm:text-base">
-            {hi
-              ? stay
-                ? 'होटल को पता है कि आप यहाँ हैं।'
-                : 'लिफ़्ट का इस्तेमाल न करें।'
-              : stay
-                ? 'The hotel knows you are here.'
-                : 'Do not use the lift.'}
-          </p>
+          <p className="text-sm font-medium sm:text-base">{info.banner}</p>
           {activeMode === 'feel' && segs && (
             <div className="space-y-1.5">
               <BuzzBars segments={segs} active onAlertBg />
-              <p className="text-xs font-semibold text-white/90">{feelSummary(route, routeChangedRef.current)}</p>
+              <p className="text-xs font-semibold text-white/90">
+                {feelSummary(route, routeChangedRef.current, feelOpts)}
+              </p>
             </div>
           )}
           {helper && (
@@ -995,8 +1097,8 @@ export function HotelGuest({
           >
             {hi ? 'मैं सुरक्षित हूँ' : 'I am safe'}
           </button>
-          <div className={`grid gap-2 ${!stay ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {!stay && (
+          <div className={`grid gap-2 ${!stay && !isQuakeHold ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {!stay && !isQuakeHold && (
               <button
                 type="button"
                 onClick={() => void blocked()}
@@ -1452,6 +1554,40 @@ export function HotelGuest({
                 </section>
               )}
               {askError && <p role="alert" className="font-medium text-red-700 dark:text-red-300">{askError}</p>}
+
+              <div className="space-y-2 border-t border-line pt-3">
+                <Button
+                  tone="quiet"
+                  className="min-h-14 w-full text-lg"
+                  disabled={sirenChecking}
+                  onClick={() => void checkSiren()}
+                >
+                  {sirenChecking
+                    ? hi ? 'सरकारी फ़ीड जाँच रहे हैं...' : 'Checking official feed...'
+                    : hi ? 'क्या यह सायरन असली है?' : 'Is this siren real?'}
+                </Button>
+                {sirenResult && (
+                  <section aria-live="polite" className="space-y-2 rounded-xl border border-line bg-card p-4 text-sm">
+                    {sirenResult.sampleLabel && (
+                      <p className="text-xs font-bold text-amber-300">{sirenResult.sampleLabel}</p>
+                    )}
+                    <p className="text-base font-bold">{sirenResult.headline}</p>
+                    <p className="text-slate-300">{sirenResult.detail}</p>
+                    {sirenResult.items.length > 0 && (
+                      <ul className="list-disc space-y-1 pl-5 text-xs text-slate-300">
+                        {sirenResult.items.map((item) => (
+                          <li key={item.id}>
+                            {item.title}{' '}
+                            <a href={item.link} target="_blank" rel="noreferrer" className="underline">
+                              sachet.ndma.gov.in
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+              </div>
             </div>
           )}
           {error && <p role="alert" className="font-medium text-red-700 dark:text-red-300">{error}</p>}

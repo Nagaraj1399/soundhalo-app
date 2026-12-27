@@ -33,7 +33,6 @@ export function ClubExit({ code, exitId }: { code: string; exitId: string }) {
   const clockOffsetRef = useRef(0);
   const lastHeardRef = useRef(Date.now());
   const lastSlotPlayedRef = useRef(-1);
-  const lastBlockedSpokenRef = useRef(0);
   const langTurnRef = useRef(0);
   const viewRef = useRef<ClubExitView | null>(null);
   viewRef.current = view;
@@ -103,34 +102,31 @@ export function ClubExit({ code, exitId }: { code: string; exitId: string }) {
         return;
       }
 
-      if (!cur.alarm) {
+      if (!cur.alarm || !cur.soundAllowed || cur.status !== 'open') {
         lastSlotPlayedRef.current = -1;
+        // Closed or smoky exits stay completely silent so sound never pulls people towards smoke.
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
         return;
       }
 
-      if (cur.status === 'blocked') {
-        const now = Date.now();
-        if (now - lastBlockedSpokenRef.current >= 5000) {
-          lastBlockedSpokenRef.current = now;
-          const hi = langTurnRef.current++ % 2 === 1;
-          speakLine(hi ? 'इधर रास्ता बंद है। दूसरा निकास लें।' : 'Not this way.', hi ? 'hi-IN' : 'en-US');
-        }
-        return;
-      }
-
-      if (cur.status === 'open' && cur.slotIndex >= 0) {
+      if (cur.status === 'open' && cur.soundAllowed && cur.slotIndex >= 0) {
         const serverNow = Date.now() + clockOffsetRef.current;
         const slotNumber = Math.floor(Math.max(0, serverNow - cur.epochMs) / cur.slotMs);
         const activeTurn = slotNumber % cur.slotCount;
         if (activeTurn === cur.slotIndex && slotNumber !== lastSlotPlayedRef.current) {
           lastSlotPlayedRef.current = slotNumber;
-          // 1) Wide-band locating noise bursts (200 Hz - 8 kHz)
+          // 1) Wide-band locating noise bursts (200 Hz to 8 kHz)
           playExitBeaconBurst(0.75);
           // 2) Spoken 'Exit here' alternating English and Hindi right after the bursts
           const hi = langTurnRef.current++ % 2 === 1;
           window.setTimeout(() => {
             const latest = viewRef.current;
-            if (!latest || latest.status !== 'open' || Date.now() - lastHeardRef.current >= OFFLINE_TIMEOUT_MS) {
+            if (
+              !latest ||
+              !latest.soundAllowed ||
+              latest.status !== 'open' ||
+              Date.now() - lastHeardRef.current >= OFFLINE_TIMEOUT_MS
+            ) {
               return;
             }
             speakLine(hi ? 'यहाँ से बाहर निकलें' : 'Exit here', hi ? 'hi-IN' : 'en-US');
@@ -218,6 +214,7 @@ export function ClubExit({ code, exitId }: { code: string; exitId: string }) {
         </h1>
         <p className="mt-4 text-2xl font-bold text-red-100 sm:text-3xl">{view.exitName}</p>
         <p className="mt-2 text-lg text-red-100">इधर रास्ता बंद है · Go to a green exit</p>
+        <p className="mt-4 text-sm text-red-200/90">Silent on purpose. Only clear exits make sound.</p>
       </main>
     );
   }

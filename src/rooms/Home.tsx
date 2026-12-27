@@ -219,47 +219,25 @@ export function Home() {
 
             <div className="order-2 px-5 pb-12 pt-5 sm:px-8 lg:order-1 lg:py-20 lg:pl-14 lg:pr-6">
               <h1 className="font-display text-4xl font-bold leading-[1.06] text-white sm:text-5xl lg:text-6xl [text-wrap:balance]">
-                Hear your way out.
+                In a fire, the exits talk.
               </h1>
               <p className="mt-5 text-base leading-relaxed text-slate-200 sm:text-lg lg:text-xl">
-                {heroPlace === 'hotel'
-                  ? 'For a blind guest, the exit map on the wall is invisible. SoundHalo turns one photo of it into a hotel you can walk by sound, and points to the clear exit in a fire.'
-                  : 'In a dark, loud, smoky club nobody can read exit signs. Any phone or tablet placed at each exit becomes a talking exit that calls people to the clear doors.'}
+                Exit signs do not help in thick smoke, in a dark club, or if you are blind. SoundHalo turns any old phone at a door into a talking exit, and tells every guest the way in the form they can use.
               </p>
               <div className="mt-7 flex flex-wrap gap-3">
-                {heroPlace === 'hotel' ? (
-                  <>
-                    <Button
-                      className="min-h-14 px-7 text-lg"
-                      onClick={() => location.assign('/?story')}
-                    >
-                      Watch the escape
-                    </Button>
-                    <Button
-                      tone="quiet"
-                      className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
-                      onClick={() => location.assign('/?club-demo')}
-                    >
-                      Watch the club demo
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button
-                      className="min-h-14 px-7 text-lg"
-                      onClick={() => location.assign('/?club-demo')}
-                    >
-                      Watch the club demo
-                    </Button>
-                    <Button
-                      tone="quiet"
-                      className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
-                      onClick={() => location.assign('/?club-desk')}
-                    >
-                      Open the club desk
-                    </Button>
-                  </>
-                )}
+                <Button
+                  className="min-h-14 px-7 text-lg"
+                  onClick={() => location.assign('/?story')}
+                >
+                  Watch the escape
+                </Button>
+                <Button
+                  tone="quiet"
+                  className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
+                  onClick={() => location.assign('/?club-demo')}
+                >
+                  See the club test
+                </Button>
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
                 <button
@@ -268,7 +246,7 @@ export function Home() {
                   onClick={() => void openWalkDemo()}
                   className="cursor-pointer text-base font-medium text-slate-300 underline hover:text-white disabled:opacity-50"
                 >
-                  {openingWalk ? 'Opening sound walk...' : 'Walk room 209 by sound'}
+                  {openingWalk ? 'Opening sound walk...' : 'Walk it by sound'}
                 </button>
                 <a
                   href="/?demo"
@@ -314,11 +292,63 @@ export function Home() {
                   In a fire: the sound moves to the clear exits
                 </h2>
                 <p className="text-base text-slate-300">
-                  In hotels and clubs alike, blocked doors fall silent while open exits call people out in clear turns.
+                  In hotels and clubs alike, blocked doors stay silent while open exits call people out in clear turns.
                 </p>
               </div>
             </li>
           </ol>
+        </section>
+
+        {/* Built for Goa: three plain sourced facts */}
+        <section aria-label="Built for Goa" className="mx-auto max-w-[1160px] border-t border-line px-5 py-12 sm:px-8 lg:px-14">
+          <h2 className="font-display text-2xl font-semibold text-white">Built for Goa</h2>
+          <ul className="mt-5 grid gap-6 md:grid-cols-3">
+            <li className="space-y-1.5 text-base leading-relaxed text-slate-200">
+              <p>In December 2025 a nightclub fire in Arpora, Goa killed 25 people.</p>
+              <p className="text-sm text-slate-400">
+                Source:{' '}
+                <a
+                  href="https://www.npr.org"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-slate-300 underline hover:text-white"
+                >
+                  NPR
+                </a>
+              </p>
+            </li>
+            <li className="space-y-1.5 text-base leading-relaxed text-slate-200">
+              <p>Goa held national tsunami drills at Morjim and Palolem in November 2024.</p>
+              <p className="text-sm text-slate-400">
+                Source:{' '}
+                <a
+                  href="https://www.goa.gov.in/wp-content/uploads/2024/11/NATIONAL-TSUNAMI-MOCK-1.pdf"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-slate-300 underline hover:text-white"
+                >
+                  Government of Goa
+                </a>
+              </p>
+            </li>
+            <li className="space-y-1.5 text-base leading-relaxed text-slate-200">
+              <p>In September 2023 a false tsunami alert caused panic in Porvorim.</p>
+              <p className="text-sm text-slate-400">
+                Source:{' '}
+                <a
+                  href="https://www.business-standard.com/india-news/false-tsunami-alert-triggers-panic-at-porvorim-in-goa-probe-ordered-123090700445_1.html"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-slate-300 underline hover:text-white"
+                >
+                  Business Standard
+                </a>
+              </p>
+            </li>
+          </ul>
+          <p className="mt-6 text-sm text-slate-400">
+            The club version is new and has only been tested in simulation.
+          </p>
         </section>
 
         {/* Three operator & solo entries, left-aligned with clean spacing */}
@@ -354,7 +384,7 @@ export function Home() {
                   href="/?club-demo"
                   className="inline-flex min-h-12 items-center text-sm font-semibold text-slate-300 underline hover:text-white"
                 >
-                  Crowd demo
+                  See the club test
                 </a>
               </div>
             </div>

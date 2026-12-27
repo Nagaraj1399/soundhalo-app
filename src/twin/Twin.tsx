@@ -110,8 +110,9 @@ function buildRouteRibbonGeometry(points: THREE.Vector3[], width = 0.28): { geo:
     else if (i === n - 1) dir.subVectors(sampled[n - 1], sampled[n - 2]).normalize();
     else dir.subVectors(sampled[i + 1], sampled[i - 1]).normalize();
 
-    const perpX = -dir.z * hw;
-    const perpZ = dir.x * hw;
+    const hLen = Math.hypot(dir.x, dir.z);
+    const perpX = hLen > 0.001 ? (-dir.z / hLen) * hw : 0;
+    const perpZ = hLen > 0.001 ? (dir.x / hLen) * hw : hw;
     const p = sampled[i];
     const vIdx = i * 2;
     positions[vIdx * 3] = p.x + perpX;
@@ -295,11 +296,31 @@ export default function Twin(props: TwinProps) {
 
     const textures = createHotelTextures(maxAniso);
 
-    // Dynamic layer groups
+    // Dynamic layer groups inside shakeGroup so earthquake shakes building, route, and people together
+    const shakeGroup = new THREE.Group();
     const hotelRoot = new THREE.Group();
     const routeGroup = new THREE.Group();
     const actorsGroup = new THREE.Group();
-    scene.add(hotelRoot, routeGroup, actorsGroup);
+    shakeGroup.add(hotelRoot, routeGroup, actorsGroup);
+    scene.add(shakeGroup);
+
+    // Tsunami water plane rising slowly below the floor edge (hidden unless tsunami is active)
+    const waterGeo = new THREE.PlaneGeometry(76, 52, 24, 16);
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x0d77ad,
+      emissive: 0x052c45,
+      emissiveIntensity: 0.45,
+      roughness: 0.18,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.82,
+    });
+    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+    waterMesh.rotation.x = -Math.PI / 2;
+    waterMesh.position.y = -1.6;
+    waterMesh.visible = false;
+    scene.add(waterMesh);
+    let waterRise = 0;
 
     // Story & Sound-Walk articulated characters (created once and reused!)
     const storyGuest = createPerson({ role: 'blind', longHair: true, castShadow: !isSoftwareGl });
@@ -381,9 +402,14 @@ export default function Twin(props: TwinProps) {
       lastRouteKey = '';
     };
 
-    const setRouteVisual = (route: Route | null, selectedRoom: string | null, layout: Layout) => {
+    const setRouteVisual = (
+      route: Route | null,
+      selectedRoom: string | null,
+      layout: Layout,
+      blueUpstairs = false,
+    ) => {
       const key = route
-        ? `${route.kind}:${selectedRoom ?? ''}:${route.kind === 'go' ? route.exit + ':' + route.path.join('-') : 'stay'}:${layout.top.length}`
+        ? `${route.kind}:${selectedRoom ?? ''}:${route.kind === 'go' ? route.exit + ':' + route.path.join('-') : 'stay'}:${layout.top.length}:${blueUpstairs ? 'up' : 'flat'}`
         : 'none';
       if (key === lastRouteKey) return;
       lastRouteKey = key;
@@ -404,14 +430,22 @@ export default function Twin(props: TwinProps) {
           pts.push(new THREE.Vector3(zx, 0.048, 0));
         }
       }
+      // For tsunami: show the blue route climbing UP the stairs
+      if (blueUpstairs) {
+        const sx = zoneToX(route.exit, layout);
+        const outDir = route.exit === 'A' ? -1 : 1;
+        pts.push(new THREE.Vector3(sx + outDir * 0.45, 0.55, -0.35));
+        pts.push(new THREE.Vector3(sx + outDir * 0.72, WALL_H * 0.78, -0.95));
+        pts.push(new THREE.Vector3(sx + outDir * 0.35, WALL_H + 0.48, -1.25));
+      }
       if (pts.length < 2) return;
 
       const { geo, indexCount } = buildRouteRibbonGeometry(pts, 0.28);
-      const tex = createRouteFlowTexture();
+      const tex = createRouteFlowTexture(blueUpstairs ? 'blue' : 'green');
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -425,7 +459,7 @@ export default function Twin(props: TwinProps) {
         indexCount,
         progress: reducedMotion ? 1 : 0,
         fading: false,
-        opacity: 0.92,
+        opacity: 0.94,
       });
     };
 
@@ -481,7 +515,8 @@ export default function Twin(props: TwinProps) {
     const syncRouteAndStatic = () => {
       const p = propsRef.current;
       if (p.autoplay || p.storyTime != null) return;
-      setRouteVisual(p.route, p.selectedRoom ?? null, p.layout);
+      const blueUp = p.hazard === 'tsunami' && Boolean(p.hazardActive);
+      setRouteVisual(p.route, p.selectedRoom ?? null, p.layout, blueUp);
     };
 
     sceneSyncRef.current = { rebuildLayout, syncRouteAndStatic, fitCamera };
@@ -1036,6 +1071,35 @@ export default function Twin(props: TwinProps) {
 
       controls.update();
 
+      const hazard = p.hazard ?? 'fire';
+      const anyAlarm = activeSmoke.length > 0 || Boolean(p.hazardActive);
+      const tsunamiOn = hazard === 'tsunami' && Boolean(p.hazardActive);
+      const quakeOn = hazard === 'earthquake' && Boolean(p.hazardActive);
+
+      // Tsunami rising water slowly below the floor edge
+      const targetWater = tsunamiOn ? 1 : 0;
+      waterRise = reducedMotion
+        ? targetWater
+        : THREE.MathUtils.damp(waterRise, targetWater, tsunamiOn ? 0.35 : 1.4, dt);
+      if (waterRise > 0.01) {
+        waterMesh.visible = true;
+        const swell = reducedMotion ? 0 : Math.sin(tSec * 1.4) * 0.045;
+        // Rises slowly from -1.55 m up to -0.05 m (just below the hotel floor edge)
+        waterMesh.position.y = THREE.MathUtils.lerp(-1.55, -0.05, waterRise) + swell;
+        waterMat.opacity = 0.82 * Math.min(1, waterRise * 1.6);
+      } else {
+        waterMesh.visible = false;
+      }
+
+      // Earthquake gentle tremor (disabled completely with prefers-reduced-motion)
+      if (quakeOn && !reducedMotion) {
+        const sx = (Math.sin(tSec * 23.0) * 0.65 + Math.sin(tSec * 37.0) * 0.35) * 0.11;
+        const sz = (Math.cos(tSec * 19.0) * 0.6 + Math.sin(tSec * 31.0) * 0.4) * 0.08;
+        shakeGroup.position.set(sx, 0, sz);
+      } else {
+        shakeGroup.position.set(0, 0, 0);
+      }
+
       // Update fire, rising embers, smoke ceiling layers, and hotel visual states
       if (fireSystem) {
         fireSystem.update(dt, tSec, activeSmoke, camera.quaternion, reducedMotion);
@@ -1044,7 +1108,7 @@ export default function Twin(props: TwinProps) {
         builtHotel.updateVisuals({
           dt,
           time: tSec,
-          alarm: activeSmoke.length > 0,
+          alarm: anyAlarm,
           smokeIntensity: fireSystem.smokeIntensity,
           occupiedRooms: occupiedSet,
           litPhoneRooms: litPhoneSet,
@@ -1133,6 +1197,8 @@ export default function Twin(props: TwinProps) {
       textures.dispose();
       tableGeo.dispose();
       tableMat.dispose();
+      waterGeo.dispose();
+      waterMat.dispose();
       envTex.dispose();
       renderer.dispose();
       container.innerHTML = '';
@@ -1150,13 +1216,13 @@ export default function Twin(props: TwinProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutKey, props.buildSeed]);
 
-  // Update route visual immediately when route or selectedRoom changes
+  // Update route visual immediately when route, selectedRoom, or hazard changes
   const routeKey = props.route
     ? `${props.route.kind}:${props.route.kind === 'go' ? props.route.exit + props.route.path.join('-') : 'stay'}`
     : 'none';
   useEffect(() => {
     sceneSyncRef.current?.syncRouteAndStatic();
-  }, [routeKey, props.selectedRoom, props.autoplay, props.storyTime]);
+  }, [routeKey, props.selectedRoom, props.autoplay, props.storyTime, props.hazard, props.hazardActive]);
 
   if (!webglOk) {
     return (

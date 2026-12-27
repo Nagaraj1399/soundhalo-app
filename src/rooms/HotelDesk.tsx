@@ -15,6 +15,11 @@ import {
   type StaffView,
   type Zone,
 } from '../shared/building';
+import {
+  INDIAN_STATES,
+  type Hazard,
+  type TsunamiPlan,
+} from '../shared/hazard';
 import { shrinkToJpegBase64 } from '../lib/image';
 import { SoundHaloLogo } from '../lib/logo';
 import { unlockSound, wakeTone } from '../lib/wake';
@@ -27,6 +32,14 @@ const STATUS = { ready: 'Ready', alerted: 'Alerted, waiting', safe: 'Safe', no_a
 const ORDER = { no_answer: 0, alerted: 1, ready: 2, safe: 3 } as const;
 const MODE_LABEL: Record<GuestMode, string> = { hear: 'Blind', see: 'Deaf', feel: 'Deafblind' };
 
+interface SirenCheckResponse {
+  ok: boolean;
+  sampleLabel?: string;
+  headline: string;
+  detail: string;
+  items: { id: string; title: string; publishedAt: number; link: string }[];
+}
+
 export interface Hotel { code: string; key: string }
 
 export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel | null; embedded?: boolean }) {
@@ -34,6 +47,20 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   const [view, setView] = useState<StaffView>({
     layout: DEFAULT_LAYOUT,
     smoke: [],
+    hazard: 'fire',
+    alarm: false,
+    hazardStartedAt: null,
+    tsunamiPlan: null,
+    state: 'Goa',
+    official: {
+      state: 'Goa',
+      ok: false,
+      checkedAt: null,
+      lastReadAt: null,
+      items: [],
+      statusText: 'Checking official feed...',
+    },
+    pendingOfficial: null,
     duty: [],
     refuges: [],
     helpRequests: [],
@@ -50,6 +77,17 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   const [qr, setQr] = useState('');
   const [zone, setZone] = useState<Zone>('A');
   const [camera, setCamera] = useState<string | null>(null);
+
+  // Tsunami safe place form state
+  const [tsunamiKind, setTsunamiKind] = useState<'upper_floor' | 'high_ground'>('upper_floor');
+  const [tsunamiFloor, setTsunamiFloor] = useState('5');
+  const [tsunamiPlace, setTsunamiPlace] = useState('');
+  const [tsunamiSaved, setTsunamiSaved] = useState(false);
+
+  // Official alert pending countdown & siren check state
+  const [pendingSecLeft, setPendingSecLeft] = useState(0);
+  const [sirenLoading, setSirenLoading] = useState(false);
+  const [sirenAnswer, setSirenAnswer] = useState<SirenCheckResponse | null>(null);
 
   // Floor plan import & live 3D preview state
   const [planFile, setPlanFile] = useState<File | null>(null);
@@ -71,6 +109,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   const video = useRef<HTMLVideoElement>(null);
   const stopCamera = useRef<(() => void) | null>(null);
   const seenHelpIds = useRef<Set<string>>(new Set());
+  const seenOfficialId = useRef<string | null>(null);
 
   const layout: Layout = view.layout ?? DEFAULT_LAYOUT;
   const allZones = zones(layout);
@@ -100,12 +139,31 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
           wakeTone();
         }
       }
+      if (next.pendingOfficial && next.pendingOfficial.itemId !== seenOfficialId.current) {
+        seenOfficialId.current = next.pendingOfficial.itemId;
+        wakeTone();
+      } else if (!next.pendingOfficial) {
+        seenOfficialId.current = null;
+      }
       setView(next);
     };
     es.onerror = () => setLive(false);
     return () => es.close();
   }, [hotel]);
   useEffect(() => () => stopCamera.current?.(), []);
+
+  // Live countdown for incoming official tsunami alert
+  const pendingFireAt = view.pendingOfficial?.fireAt ?? null;
+  useEffect(() => {
+    if (!pendingFireAt) {
+      setPendingSecLeft(0);
+      return;
+    }
+    const tick = () => setPendingSecLeft(Math.max(0, Math.ceil((pendingFireAt - Date.now()) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 400);
+    return () => window.clearInterval(id);
+  }, [pendingFireAt]);
 
   // Keep selected room card and camera zone valid when floor layout changes.
   useEffect(() => {
@@ -140,6 +198,36 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
     const b = (await r.json()) as T & { error?: string };
     if (!r.ok) throw new Error(b.error ?? 'That did not work.');
     return b;
+  };
+  const startHazardDrill = (hazard: Hazard) => {
+    setError(null);
+    post('hazard', { hazard }).catch((e: Error) => setError(e.message));
+  };
+  const saveTsunamiPlan = () => {
+    setError(null);
+    setTsunamiSaved(false);
+    const plan: TsunamiPlan =
+      tsunamiKind === 'upper_floor'
+        ? { kind: 'upper_floor', floor: tsunamiFloor }
+        : { kind: 'high_ground', place: tsunamiPlace };
+    post('tsunami-plan', { plan })
+      .then(() => setTsunamiSaved(true))
+      .catch((e: Error) => setError(e.message));
+  };
+  const checkSiren = async () => {
+    if (!hotel) return;
+    setError(null);
+    setSirenLoading(true);
+    try {
+      const r = await fetch(`/api/hotel/${hotel.code}/siren-check?key=${encodeURIComponent(hotel.key)}`);
+      const b = (await r.json()) as SirenCheckResponse & { error?: string };
+      if (!r.ok) throw new Error(b.error ?? 'Could not check the official feed.');
+      setSirenAnswer(b);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not check the official feed.');
+    } finally {
+      setSirenLoading(false);
+    }
   };
   const mark = (z: Zone) => {
     setError(null);
@@ -250,8 +338,28 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
       </main>
     );
   }
-  const alarm = view.smoke.length > 0;
+  const alarm = view.alarm;
   const focusGuest = view.guests.find((g) => g.status !== 'safe' && g.route?.kind === 'go') ?? null;
+
+  const statusText = !live
+    ? 'Not connected'
+    : !alarm
+      ? 'All clear'
+      : view.hazard === 'tsunami'
+        ? 'Tsunami warning'
+        : view.hazard === 'earthquake'
+          ? 'Earthquake'
+          : view.smoke.length > 0
+            ? `Smoke at ${view.smoke.map(zoneName).join(', ')}`
+            : 'Fire alert';
+
+  const statusTone = !alarm
+    ? 'border border-line'
+    : view.hazard === 'tsunami'
+      ? 'bg-[#0C4A6E] text-white'
+      : view.hazard === 'earthquake'
+        ? 'bg-[#92400E] text-white'
+        : 'bg-[#8E1F19] text-white';
 
   // Live 3D preview layout derived directly from staff text fields
   const parsedDraft = validateLayout({
@@ -266,12 +374,49 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
       <header className="flex flex-wrap items-center gap-3">
         {!embedded && <SoundHaloLogo className="h-7 w-7" />}
         {embedded ? (
-          <h2 className="font-display text-2xl font-bold">Hotel fire desk{layout.floor ? `, floor ${layout.floor}` : ''}</h2>
+          <h2 className="font-display text-2xl font-bold">Hotel safety desk{layout.floor ? `, floor ${layout.floor}` : ''}</h2>
         ) : (
-          <h1 className="font-display text-2xl font-bold">Hotel fire desk{layout.floor ? `, floor ${layout.floor}` : ''}</h1>
+          <h1 className="font-display text-2xl font-bold">Hotel safety desk{layout.floor ? `, floor ${layout.floor}` : ''}</h1>
         )}
-        <p aria-live="assertive" className={`ml-auto rounded-full px-4 py-1.5 font-semibold ${alarm ? 'bg-[#8E1F19] text-white' : 'border border-line'}`}>{!live ? 'Not connected' : alarm ? `Smoke at ${view.smoke.map(zoneName).join(', ')}` : 'All clear'}</p>
+        <p aria-live="assertive" className={`ml-auto rounded-full px-4 py-1.5 font-semibold ${statusTone}`}>{statusText}</p>
       </header>
+
+      {/* Pending official NDMA tsunami alert banner with 60-second auto-tell countdown */}
+      {view.pendingOfficial && (
+        <section
+          aria-live="assertive"
+          aria-label="Incoming official tsunami alert"
+          className="space-y-3 rounded-xl border-2 border-sky-300 bg-[#0C4A6E] p-4 text-white"
+        >
+          <p className="text-xs font-bold uppercase tracking-wider text-sky-200">Official tsunami alert for {view.state}</p>
+          <h2 className="font-display text-2xl font-bold">{view.pendingOfficial.title}</h2>
+          <p className="text-lg font-semibold">
+            Guests will be told in {pendingSecLeft} {pendingSecLeft === 1 ? 'second' : 'seconds'}
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                post('official/confirm', {}).catch((e: Error) => setError(e.message));
+              }}
+              className="min-h-12 cursor-pointer rounded-full bg-white px-5 text-base font-bold text-slate-950"
+            >
+              Tell them now
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                post('official/dismiss', {}).catch((e: Error) => setError(e.message));
+              }}
+              className="min-h-12 cursor-pointer rounded-full border-2 border-white px-5 text-base font-bold text-white"
+            >
+              Stop, this is wrong
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Active guest help requests always shown at the very top */}
       {view.helpRequests.length > 0 && (
@@ -330,6 +475,8 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
           route={focusGuest?.route ?? null}
           guests={view.guests}
           selectedRoom={focusGuest?.room ?? null}
+          hazard={view.hazard}
+          hazardActive={alarm}
           onZone={mark}
           className="h-60 border border-line sm:h-80"
         />
@@ -341,10 +488,217 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
         guests={view.guests}
         onZone={mark}
       />
-      <div className="flex flex-wrap items-center gap-4">
-        <p className="text-slate-600 dark:text-slate-300">Press the stairs or a corridor section to mark smoke, or press again to clear it.</p>
-        {alarm && <Button tone="quiet" className="ml-auto" onClick={() => { post('clear', {}).catch((e: Error) => setError(e.message)); }}>All clear</Button>}
+
+      {/* Three dangers drill controls + All clear */}
+      <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-line bg-card px-4 py-3">
+        <span className="text-sm font-semibold">Start alert or drill:</span>
+        <button
+          type="button"
+          onClick={() => startHazardDrill('fire')}
+          className={`min-h-10 cursor-pointer rounded-lg border px-4 text-sm font-bold transition ${
+            alarm && view.hazard === 'fire'
+              ? 'border-red-400 bg-[#8E1F19] text-white'
+              : 'border-line bg-transparent hover:border-red-400'
+          }`}
+        >
+          Fire
+        </button>
+        <button
+          type="button"
+          onClick={() => startHazardDrill('tsunami')}
+          className={`min-h-10 cursor-pointer rounded-lg border px-4 text-sm font-bold transition ${
+            alarm && view.hazard === 'tsunami'
+              ? 'border-sky-300 bg-[#0C4A6E] text-white'
+              : 'border-line bg-transparent hover:border-sky-400'
+          }`}
+        >
+          Tsunami
+        </button>
+        <button
+          type="button"
+          onClick={() => startHazardDrill('earthquake')}
+          className={`min-h-10 cursor-pointer rounded-lg border px-4 text-sm font-bold transition ${
+            alarm && view.hazard === 'earthquake'
+              ? 'border-amber-300 bg-[#92400E] text-white'
+              : 'border-line bg-transparent hover:border-amber-400'
+          }`}
+        >
+          Earthquake
+        </button>
+        {alarm && (
+          <Button
+            tone="quiet"
+            className="ml-auto min-h-10 px-4 text-sm"
+            onClick={() => {
+              setError(null);
+              post('clear', {}).catch((e: Error) => setError(e.message));
+            }}
+          >
+            All clear
+          </Button>
+        )}
       </div>
+
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        Press the stairs or a corridor section to mark smoke, or press again to clear it.
+      </p>
+
+      {/* Tsunami safe place setup (must be set before sending a tsunami alert) */}
+      {!alarm && (
+        <section aria-label="Tsunami safe place" className="space-y-3 rounded-xl border border-line bg-card p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base font-bold">Tsunami safe place</h2>
+            {view.tsunamiPlan ? (
+              <span className="font-semibold text-sky-300">
+                Saved:{' '}
+                {view.tsunamiPlan.kind === 'upper_floor'
+                  ? `Upper floor ${view.tsunamiPlan.floor}`
+                  : `High ground (${view.tsunamiPlan.place})`}
+              </span>
+            ) : (
+              <span className="font-semibold text-amber-300">Not set yet. Set one before sending a tsunami alert.</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex cursor-pointer items-center gap-2 font-semibold">
+              <input
+                type="radio"
+                name="tsunami-kind"
+                checked={tsunamiKind === 'upper_floor'}
+                onChange={() => { setTsunamiKind('upper_floor'); setTsunamiSaved(false); }}
+                className="h-4 w-4 accent-sky-400"
+              />
+              <span>Upper floor</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 font-semibold">
+              <input
+                type="radio"
+                name="tsunami-kind"
+                checked={tsunamiKind === 'high_ground'}
+                onChange={() => { setTsunamiKind('high_ground'); setTsunamiSaved(false); }}
+                className="h-4 w-4 accent-sky-400"
+              />
+              <span>High ground</span>
+            </label>
+          </div>
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveTsunamiPlan();
+            }}
+          >
+            {tsunamiKind === 'upper_floor' ? (
+              <label className="block font-semibold">
+                Floor number
+                <input
+                  value={tsunamiFloor}
+                  maxLength={12}
+                  onChange={(e) => { setTsunamiFloor(e.target.value); setTsunamiSaved(false); }}
+                  placeholder="5"
+                  className="mt-1 block w-28 rounded-lg border border-slate-400 bg-transparent px-3 py-2 text-base"
+                />
+              </label>
+            ) : (
+              <label className="block flex-1 font-semibold">
+                High ground description
+                <input
+                  value={tsunamiPlace}
+                  maxLength={80}
+                  onChange={(e) => { setTsunamiPlace(e.target.value); setTsunamiSaved(false); }}
+                  placeholder="Hilltop behind the hotel"
+                  className="mt-1 block w-full min-w-[14rem] rounded-lg border border-slate-400 bg-transparent px-3 py-2 text-base"
+                />
+              </label>
+            )}
+            <Button type="submit" tone="quiet" className="min-h-11 px-4 text-sm">
+              Save safe place
+            </Button>
+            {tsunamiSaved && <span role="status" className="font-semibold text-brand-300">Saved</span>}
+          </form>
+        </section>
+      )}
+
+      {/* Official NDMA SACHET alerts panel */}
+      <section aria-label={`Official alerts for ${view.state}`} className="space-y-3 rounded-xl border border-line bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-display text-lg font-bold">Official alerts for {view.state}</h2>
+            {view.official.sampleLabel && (
+              <span className="rounded bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-200">
+                {view.official.sampleLabel}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <span>State</span>
+              <select
+                value={view.state}
+                onChange={(e) => {
+                  setError(null);
+                  setSirenAnswer(null);
+                  post('state', { state: e.target.value }).catch((err: Error) => setError(err.message));
+                }}
+                className="rounded-lg border border-slate-400 bg-card px-2.5 py-1.5 text-sm"
+              >
+                {INDIAN_STATES.map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+            </label>
+            <Button tone="quiet" className="min-h-10 px-4 text-sm" disabled={sirenLoading} onClick={() => void checkSiren()}>
+              {sirenLoading ? 'Checking feed...' : 'Is this siren real?'}
+            </Button>
+          </div>
+        </div>
+        <p className={`text-sm font-medium ${view.official.ok ? 'text-slate-300' : 'text-amber-300'}`}>
+          {view.official.statusText}
+        </p>
+        {view.official.items.length > 0 && (
+          <ul className="divide-y divide-line text-sm">
+            {view.official.items.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                <span className="font-semibold">{item.title}</span>
+                <span className="flex items-center gap-3 text-xs text-slate-400">
+                  <span className="tabular-nums">
+                    {new Date(item.publishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
+                  </span>
+                  <a
+                    href={item.link}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline hover:text-white"
+                  >
+                    sachet.ndma.gov.in
+                  </a>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sirenAnswer && (
+          <div aria-live="polite" className="space-y-1.5 rounded-lg border border-line bg-black/25 p-3 text-sm">
+            {sirenAnswer.sampleLabel && (
+              <p className="text-xs font-bold text-amber-200">{sirenAnswer.sampleLabel}</p>
+            )}
+            <p className="font-bold">{sirenAnswer.headline}</p>
+            <p className="text-slate-300">{sirenAnswer.detail}</p>
+            {sirenAnswer.items.length > 0 && (
+              <ul className="list-disc pl-5 text-xs text-slate-300">
+                {sirenAnswer.items.map((it) => (
+                  <li key={it.id}>
+                    {it.title}{' '}
+                    <a href={it.link} target="_blank" rel="noreferrer" className="underline">
+                      sachet.ndma.gov.in
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Safe waiting places (refuges) for guests who cannot use stairs */}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 text-sm">

@@ -8,6 +8,7 @@ import {
   type StaffView,
   type Zone,
 } from '../shared/building';
+import type { Hazard } from '../shared/hazard';
 import { SoundHaloLogo } from '../lib/logo';
 import { LazyTwin } from '../twin/LazyTwin';
 import { HotelDesk, type Hotel } from './HotelDesk';
@@ -39,6 +40,21 @@ export function Demo() {
   const [view, setView] = useState<StaffView>({
     layout: DEFAULT_LAYOUT,
     smoke: [],
+    hazard: 'fire',
+    alarm: false,
+    hazardStartedAt: null,
+    tsunamiPlan: { kind: 'upper_floor', floor: '5' },
+    state: 'Goa',
+    official: {
+      state: 'Goa',
+      ok: true,
+      checkedAt: null,
+      lastReadAt: null,
+      items: [],
+      statusText: 'DRILL. Not a real alert.',
+      sampleLabel: 'DRILL. Not a real alert.',
+    },
+    pendingOfficial: null,
     duty: [],
     refuges: [],
     helpRequests: [],
@@ -49,7 +65,7 @@ export function Demo() {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [cameraMode, setCameraMode] = useState<'floor' | 'follow'>('floor');
-  const [caption, setCaption] = useState('Press Play the drill to run the 24-second live drill, or click any corridor section by hand.');
+  const [caption, setCaption] = useState('Choose Fire, Tsunami, or Earthquake below, press Play the drill, or click any corridor section.');
   const timersRef = useRef<number[]>([]);
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -62,7 +78,11 @@ export function Demo() {
   const boot = async () => {
     setError(null);
     try {
-      const r = await fetch('/api/hotel', { method: 'POST' });
+      const r = await fetch('/api/hotel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo: true }),
+      });
       if (!r.ok) throw new Error();
       const h = (await r.json()) as Hotel;
 
@@ -122,6 +142,50 @@ export function Demo() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not update smoke.');
+    }
+  };
+
+  const triggerHazard = async (hazard: Hazard) => {
+    if (!hotel) return;
+    clearTimers();
+    setPlaying(false);
+    setError(null);
+    try {
+      const r = await fetch(`/api/hotel/${hotel.code}/hazard`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: hotel.key, hazard }),
+      });
+      if (!r.ok) {
+        const b = (await r.json()) as { error?: string };
+        throw new Error(b.error ?? 'Could not start drill.');
+      }
+      if (hazard === 'tsunami') {
+        setCaption('Tsunami drill active. Guests are sent up to floor 5 in blue while water rises below the floor edge. Room 210 stays at the door with Ravi.');
+      } else if (hazard === 'earthquake') {
+        setCaption('Earthquake drill active. Drop, cover your head, and hold on for 45 seconds, then leave by the stairs.');
+      } else {
+        setCaption('Fire drill active. Smoke marked at stairs A. Guests route to stairs B.');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not start drill.');
+    }
+  };
+
+  const clearHazard = async () => {
+    if (!hotel) return;
+    clearTimers();
+    setPlaying(false);
+    setError(null);
+    try {
+      await fetch(`/api/hotel/${hotel.code}/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: hotel.key }),
+      });
+      setCaption('All clear. Choose Fire, Tsunami, or Earthquake to start another drill.');
+    } catch {
+      setError('Could not clear the drill.');
     }
   };
 
@@ -238,13 +302,40 @@ export function Demo() {
           <span aria-hidden="true" className="text-slate-500">·</span>
           <h1 className="font-display text-lg font-semibold text-slate-200">Live drill</h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {(['fire', 'tsunami', 'earthquake'] as Hazard[]).map((hz) => {
+            const active = view.alarm && view.hazard === hz;
+            return (
+              <button
+                key={hz}
+                type="button"
+                aria-pressed={active}
+                onClick={() => void triggerHazard(hz)}
+                className={`min-h-10 cursor-pointer rounded-full border px-4 text-sm font-semibold capitalize transition ${
+                  active
+                    ? hz === 'tsunami'
+                      ? 'border-sky-400 bg-sky-700 text-white'
+                      : hz === 'earthquake'
+                        ? 'border-amber-400 bg-amber-700 text-white'
+                        : 'border-red-400 bg-[#8E1F19] text-white'
+                    : 'border-line bg-[#181d1a] text-slate-200 hover:border-slate-400'
+                }`}
+              >
+                {hz}
+              </button>
+            );
+          })}
+          {view.alarm && (
+            <Button tone="quiet" className="min-h-10 px-4 text-sm" onClick={() => void clearHazard()}>
+              All clear
+            </Button>
+          )}
           {playing ? (
-            <Button tone="quiet" className="min-h-11 border-slate-500 bg-transparent px-5 text-sm text-slate-100" onClick={stopDrill}>
+            <Button tone="quiet" className="min-h-10 border-slate-500 bg-transparent px-4 text-sm text-slate-100" onClick={stopDrill}>
               Stop timer
             </Button>
           ) : (
-            <Button className="min-h-11 px-6 text-sm" onClick={() => void playDrill()}>
+            <Button className="min-h-10 px-5 text-sm" onClick={() => void playDrill()}>
               Play the drill
             </Button>
           )}
@@ -294,11 +385,13 @@ export function Demo() {
               guests={view.guests}
               selectedRoom={stageRoom}
               cameraMode={cameraMode}
+              hazard={view.hazard}
+              hazardActive={view.alarm}
               onZone={(z) => void toggleSmoke(z)}
               className="h-[300px] border border-line sm:h-[420px] lg:h-[520px]"
             />
             <p className="text-xs text-slate-400">
-              Drag to turn, scroll or pinch to zoom. Press stairs or any corridor section to toggle smoke by hand, or use the desk controls below.
+              Drag to turn, scroll or pinch to zoom. Press Fire, Tsunami, or Earthquake above, or press stairs and corridor sections to toggle smoke.
             </p>
           </section>
 

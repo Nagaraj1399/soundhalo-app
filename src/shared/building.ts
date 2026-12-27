@@ -263,9 +263,36 @@ export interface DrillReport {
   endedAt: number;
   rows: { room: string; mode: GuestMode; noStairs: boolean; seconds: number | null; helper: string | null }[];
 }
+export interface OfficialAlertItemView {
+  id: string;
+  title: string;
+  publishedAt: number;
+  link: string;
+}
+export interface OfficialAlertView {
+  state: string;
+  ok: boolean;
+  checkedAt: number | null;
+  lastReadAt: number | null;
+  items: OfficialAlertItemView[];
+  statusText: string;
+  sampleLabel?: string;
+}
+export interface PendingOfficialTsunami {
+  itemId: string;
+  title: string;
+  fireAt: number;
+}
 export interface StaffView {
   layout: Layout;
   smoke: Zone[];
+  hazard: 'fire' | 'tsunami' | 'earthquake';
+  alarm: boolean;
+  hazardStartedAt: number | null;
+  tsunamiPlan: { kind: 'upper_floor'; floor: string } | { kind: 'high_ground'; place: string } | null;
+  state: string;
+  official: OfficialAlertView;
+  pendingOfficial: PendingOfficialTsunami | null;
   duty: string[];
   refuges: ExitId[];
   helpRequests: HelpRequest[];
@@ -290,6 +317,10 @@ export interface GuestView {
   mode: GuestMode;
   noStairs: boolean;
   refuges: ExitId[];
+  hazard: 'fire' | 'tsunami' | 'earthquake';
+  hazardStartedAt: number | null;
+  tsunamiPlan: { kind: 'upper_floor'; floor: string } | { kind: 'high_ground'; place: string } | null;
+  state: string;
   alarm: boolean;
   safe: boolean;
   route: Route | null;

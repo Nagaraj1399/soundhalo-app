@@ -36,6 +36,8 @@ export interface ClubExitView {
   side: string;
   alarm: boolean;
   status: 'standby' | 'open' | 'blocked';
+  /** True only when the exit is open and clear. Blocked or smoky exits must stay silent so sound never pulls people towards smoke. */
+  soundAllowed: boolean;
   /** 0-based turn index among open exits so no two exits speak at once; -1 when not open */
   slotIndex: number;
   slotCount: number;
@@ -174,6 +176,7 @@ function exitView(c: Club, exitId: string): ClubExitView {
     side: exit.side,
     alarm,
     status,
+    soundAllowed: status === 'open',
     slotIndex,
     slotCount: Math.max(1, openIds.length),
     slotMs: EXIT_SLOT_MS,

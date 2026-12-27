@@ -100,11 +100,13 @@ test('club server assigns non-overlapping time slots to open exits, blocks smoky
 
     assert.equal(m1.status, 'open');
     assert.equal(g1.status, 'open');
+    assert.equal(m1.soundAllowed, true);
+    assert.equal(g1.soundAllowed, true);
     assert.notEqual(m1.slotIndex, g1.slotIndex, 'Exits must never share the same speech time slot');
     assert.equal(m1.slotCount, 4);
     assert.equal(g1.slotCount, 4);
 
-    // Close main exit -> main becomes blocked, garden stays open and slotCount drops to 3
+    // Close main exit -> main becomes blocked and SILENT (soundAllowed false), garden stays open and slotCount drops to 3
     const closeRes = await fetch(`${srv.url}/api/club/${code}/exit-state`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -115,10 +117,35 @@ test('club server assigns non-overlapping time slots to open exits, blocks smoky
     let m2 = await readNextSse<ClubExitView>(exitMain.reader, exitMain.decoder, exitMain.bufRef);
     while (m2.status !== 'blocked') m2 = await readNextSse<ClubExitView>(exitMain.reader, exitMain.decoder, exitMain.bufRef);
     assert.equal(m2.slotIndex, -1);
+    assert.equal(m2.soundAllowed, false, 'Closed exit must stay silent so sound never pulls people towards a blocked door');
 
     let g2 = await readNextSse<ClubExitView>(exitGarden.reader, exitGarden.decoder, exitGarden.bufRef);
     while (g2.slotCount !== 3) g2 = await readNextSse<ClubExitView>(exitGarden.reader, exitGarden.decoder, exitGarden.bufRef);
     assert.equal(g2.status, 'open');
+    assert.equal(g2.soundAllowed, true);
+
+    // Smoke on garden exit cell -> garden also becomes blocked and SILENT
+    const gardenCell = hall.exits.find((e) => e.id === 'garden')!.cell;
+    const smokeGarden = await fetch(`${srv.url}/api/club/${code}/smoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, cell: gardenCell, on: true }),
+    });
+    assert.equal(smokeGarden.status, 200);
+    let g3 = await readNextSse<ClubExitView>(exitGarden.reader, exitGarden.decoder, exitGarden.bufRef);
+    while (g3.status !== 'blocked') g3 = await readNextSse<ClubExitView>(exitGarden.reader, exitGarden.decoder, exitGarden.bufRef);
+    assert.equal(g3.slotIndex, -1);
+    assert.equal(g3.soundAllowed, false, 'Smoky exit must stay silent so sound never pulls people towards smoke');
+
+    // Clear smoke on garden exit cell so subsequent assertions see garden clear
+    await fetch(`${srv.url}/api/club/${code}/smoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, cell: gardenCell, on: false }),
+    });
+    let g4 = await readNextSse<ClubExitView>(exitGarden.reader, exitGarden.decoder, exitGarden.bufRef);
+    while (g4.status !== 'open') g4 = await readNextSse<ClubExitView>(exitGarden.reader, exitGarden.decoder, exitGarden.bufRef);
+    assert.equal(g4.soundAllowed, true);
 
     // Guest should receive an active clear route avoiding main
     let gv1 = await readNextSse<ClubGuestView>(guest.reader, guest.decoder, guest.bufRef);

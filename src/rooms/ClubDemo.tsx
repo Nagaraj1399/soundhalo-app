@@ -355,7 +355,7 @@ export function ClubDemo() {
               Talking exits vs everyone rushing one door
             </h1>
             <p className="text-sm leading-relaxed text-slate-300 sm:text-base">
-              Identical 80 people, speeds, starting spots, and fire timeline. First 4 s of party, then the fire starts near the stage at 0 s and smoke reaches the Main door at 12 s.
+              Identical 80 people, speeds, starting spots, and fire timeline. First 4 s of party, then the fire starts near the stage at 0 s and smoke reaches the Main door at 12 s. Only clear exits make sound; a smoky or closed door stays silent so sound never pulls people towards smoke.
             </p>
           </div>
 

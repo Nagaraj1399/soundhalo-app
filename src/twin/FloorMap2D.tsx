@@ -41,6 +41,10 @@ export interface TwinProps {
   storyTime?: number | null;
   /** Story camera behavior: 'high' keeps high overview (Home hero), 'cinema' follows story beats (/?story). */
   storyCamera?: 'high' | 'cinema';
+  /** Active hotel hazard ('fire' default, 'tsunami' shows blue upward stairs & rising water, 'earthquake' shakes softly). */
+  hazard?: 'fire' | 'tsunami' | 'earthquake';
+  /** True when an alert is active (even without smoke, such as tsunami or earthquake). */
+  hazardActive?: boolean;
   className?: string;
 }
 

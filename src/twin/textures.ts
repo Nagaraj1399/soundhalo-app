@@ -292,17 +292,25 @@ function createSafeTickTexture(maxAniso: number): THREE.CanvasTexture {
   return finalizeColorTex(c, maxAniso);
 }
 
-/** Directional glowing green floor route flow texture. */
-export function createRouteFlowTexture(): THREE.CanvasTexture {
+/** Directional glowing floor route flow texture (green for fire/earthquake, blue for tsunami upward route). */
+export function createRouteFlowTexture(tone: 'green' | 'blue' = 'green'): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(256, 32);
-  ctx.fillStyle = '#338427';
+  ctx.fillStyle = tone === 'blue' ? '#1363a8' : '#338427';
   ctx.fillRect(0, 0, 256, 32);
   const g = ctx.createLinearGradient(0, 0, 256, 0);
-  g.addColorStop(0.0, 'rgba(130, 245, 108, 0.0)');
-  g.addColorStop(0.45, 'rgba(130, 245, 108, 0.15)');
-  g.addColorStop(0.75, 'rgba(170, 255, 145, 0.92)');
-  g.addColorStop(0.92, 'rgba(230, 255, 218, 1.0)');
-  g.addColorStop(1.0, 'rgba(130, 245, 108, 0.0)');
+  if (tone === 'blue') {
+    g.addColorStop(0.0, 'rgba(96, 200, 255, 0.0)');
+    g.addColorStop(0.45, 'rgba(96, 200, 255, 0.22)');
+    g.addColorStop(0.75, 'rgba(147, 224, 255, 0.94)');
+    g.addColorStop(0.92, 'rgba(224, 246, 255, 1.0)');
+    g.addColorStop(1.0, 'rgba(96, 200, 255, 0.0)');
+  } else {
+    g.addColorStop(0.0, 'rgba(130, 245, 108, 0.0)');
+    g.addColorStop(0.45, 'rgba(130, 245, 108, 0.15)');
+    g.addColorStop(0.75, 'rgba(170, 255, 145, 0.92)');
+    g.addColorStop(0.92, 'rgba(230, 255, 218, 1.0)');
+    g.addColorStop(1.0, 'rgba(130, 245, 108, 0.0)');
+  }
   ctx.fillStyle = g;
   ctx.fillRect(0, 3, 256, 26);
   const tex = new THREE.CanvasTexture(c);

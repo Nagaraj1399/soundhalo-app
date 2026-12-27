@@ -39,12 +39,16 @@ export function HallMap2D({
   };
 
   return (
-    <div className={`w-full overflow-hidden rounded-xl border border-line bg-[#111412] p-3 ${className}`}>
+    <div
+      className={`w-full overflow-hidden rounded-xl border border-line bg-[#111412] p-3 ${
+        bigScreen ? 'flex h-full items-center justify-center' : ''
+      } ${className}`}
+    >
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={`${hall.name} floor map showing stage, bar, exits, and smoke`}
-        className="h-auto w-full select-none"
+        className={bigScreen ? 'h-full max-h-full w-full select-none' : 'h-auto w-full select-none'}
       >
         {/* Outer club perimeter */}
         <rect
