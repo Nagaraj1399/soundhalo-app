@@ -1,0 +1,11 @@
+{
+  "name": "SoundHalo",
+  "description": "Fire guidance for deaf and blind hotel guests: a way out that avoids smoke, in text or speech, and a live rescue list for staff.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
