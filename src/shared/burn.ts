@@ -1,4 +1,4 @@
-import { cellIndex, type Hall, type HallCell, type HallExit } from './hall';
+import { cellIndex, type Hall, type HallCell, type HallSide } from './hall';
 
 /**
  * "The club burns before it opens."
@@ -8,31 +8,66 @@ import { cellIndex, type Hall, type HallCell, type HallExit } from './hall';
 export const COLS = 10;
 export const ROWS = 10;
 export const STAIRS = cellIndex(9, 2, COLS);
-export const KITCHEN_DOOR: HallExit = { id: 'kitchen-out', name: 'New kitchen door', cell: cellIndex(6, 0, COLS), side: 'north', width: 1 };
 
-/** The demo club with the kitchen below it. Rows 0-1 are the kitchen, (9,2) is the only stair, rows 3-9 are the club. */
-export function trapClub(fixes: { kitchenDoor?: boolean } = {}): Hall {
-  const cells: HallCell[] = Array.from({ length: COLS * ROWS }, () => 'floor');
-  for (let c = 0; c < COLS; c++) {
-    for (let r = 0; r < 2; r++) if (c < 6) cells[cellIndex(c, r, COLS)] = 'wall';
-    if (c !== 9) cells[cellIndex(c, 2, COLS)] = 'wall';
-  }
-  cells[cellIndex(0, 3, COLS)] = 'wall';
-  for (let c = 2; c <= 7; c++) cells[cellIndex(c, 3, COLS)] = 'stage';
-  for (let c = 2; c <= 6; c++) cells[cellIndex(c, 9, COLS)] = 'bar';
-  const exits: HallExit[] = [
-    { id: 'main', name: 'Main door', cell: cellIndex(9, 6, COLS), side: 'east', width: 1.6 },
-    { id: 'kitchen', name: 'Side door', cell: cellIndex(0, 9, COLS), side: 'west', width: 1.0 },
-    { id: 'garden', name: 'Garden door', cell: cellIndex(0, 6, COLS), side: 'west', width: 1.6 },
-    { id: 'terrace', name: 'Terrace door', cell: cellIndex(8, 9, COLS), side: 'south', width: 1.2 },
-  ];
-  if (fixes.kitchenDoor) exits.push(KITCHEN_DOOR);
+/** What one square of a plan can be. Kitchen squares hold staff, a narrow square lets one person through at a time. */
+export type Square = '.' | '#' | 'S' | 'B' | 'K' | 'T';
+export interface PlanDoor { id: string; name: string; cell: number; side: HallSide; width: number }
+/** A club as a person can draw it: 100 squares and its doors. The first door is the one guests came in by. */
+export interface Plan {
+  squares: string; doors: PlanDoor[]; guests: number; staff: number;
+  /** People per square as the cameras see them now. Without it, guests are spread evenly. */ crowd?: readonly number[];
+}
+export const headcount = (p: Plan) => (p.crowd ? p.crowd.reduce((a, b) => a + b, 0) : p.guests) + (p.squares.includes('K') ? p.staff : 0);
+export interface Club extends Hall { plan: Plan }
+
+export const DEMO: Plan = {
+  squares: [
+    '######KKKK',
+    '######KKKK',
+    '#########T',
+    '#.SSSSSS..',
+    '..........',
+    '..........',
+    '..........',
+    '..........',
+    '..........',
+    '..BBBBB...',
+  ].join(''),
+  doors: [
+    { id: 'main', name: 'Main door', cell: 69, side: 'east', width: 1.6 },
+    { id: 'kitchen', name: 'Side door', cell: 90, side: 'west', width: 1.0 },
+    { id: 'garden', name: 'Garden door', cell: 60, side: 'west', width: 1.6 },
+    { id: 'terrace', name: 'Terrace door', cell: 98, side: 'south', width: 1.2 },
+  ],
+  guests: 90,
+  staff: 14,
+};
+export const KITCHEN_DOOR: PlanDoor = { id: 'kitchen-out', name: 'New kitchen door', cell: 6, side: 'north', width: 1 };
+
+const KIND: Record<string, HallCell> = { '.': 'floor', K: 'floor', T: 'floor', '#': 'wall', S: 'stage', B: 'bar' };
+export function clubOf(plan: Plan): Club {
   return {
-    name: 'Demo club with a kitchen below', cols: COLS, rows: ROWS, cells, exits, safePlaces: [],
-    blockedDoor: { id: 'stairs', name: 'Kitchen stairs', label: 'No way out', cell: cellIndex(9, 3, COLS), wallCell: STAIRS, side: 'north' },
+    name: 'Club', cols: COLS, rows: ROWS, cells: [...plan.squares].map((q) => KIND[q] ?? 'wall'), exits: plan.doors, safePlaces: [],
+    blockedDoor: { id: 'stairs', name: 'Stairs', label: 'No way out', cell: STAIRS, wallCell: STAIRS, side: 'north' }, plan,
   };
 }
-export const isKitchen = (cell: number) => cell < 2 * COLS || cell === STAIRS;
+/** The demo club with the kitchen below it, with or without a second kitchen door. */
+export const trapClub = (fixes: { kitchenDoor?: boolean } = {}): Club =>
+  clubOf(fixes.kitchenDoor ? { ...DEMO, doors: [...DEMO.doors, KITCHEN_DOOR] } : DEMO);
+export const isBack = (club: Club, cell: number) => club.plan.squares[cell] === 'K' || club.plan.squares[cell] === 'T';
+
+/** A plan that cannot be burned, in words a person can act on. Null when it is fine. */
+export function planProblem(p: Plan): string | null {
+  if (p.squares.length !== COLS * ROWS || /[^.#SBKT]/.test(p.squares)) return 'The plan must be 10 by 10 squares.';
+  if (!p.doors.length) return 'Add at least one door.';
+  if (p.doors.length > 8) return 'Use 8 doors at most.';
+  if ([...p.squares].filter((q) => q === '.').length < 8) return 'Leave at least 8 squares of floor for guests.';
+  const open = (q: string) => q === '.' || q === 'K' || q === 'T';
+  for (const d of p.doors) if (!open(p.squares[d.cell])) return `${d.name} must stand on open floor.`;
+  const d = field(clubOf(p), p.doors.map((e) => e.cell), new Uint8Array(100));
+  const cut = [...p.squares].findIndex((q, i) => open(q) && d[i] < 0);
+  return cut < 0 ? null : 'Some floor has no way to any door. Join it with stairs or floor.';
+}
 
 export interface Fire {
   /** Square where it starts */ start: number;
@@ -43,13 +78,16 @@ export interface Fire {
   /** Exit box that is broken, or null */ dead: string | null;
 }
 export type Guide = 'none' | 'mains' | 'boxes';
-export interface Result { caught: number; caughtKitchen: number; lastOut: number; out: number }
-export interface Frame { smoke: number[]; people: Float32Array; caught: number; out: number }
+export interface Result {
+  /** Caught in smoke, or still inside after LIMIT seconds */ trapped: number;
+  smoke: number; left: number; trappedBack: number; lastOut: number; out: number;
+}
+export interface Frame { smoke: number[]; people: Float32Array; trapped: number; out: number; calling: string[] }
 
 export const LIMIT = 120;
-export const GUESTS = 90;
-export const STAFF = 14;
-/** Our assumptions. Nobody has measured them in a real club yet. */
+export const GUESTS = DEMO.guests;
+export const STAFF = DEMO.staff;
+/** Our assumptions: 7 in 10 follow a box, and some of the others run down to the back rooms. Nobody has measured them in a real club yet. */
 export const FOLLOW = 0.7;
 export const FOLLOW_PANIC_DOWN = 0.12;
 
@@ -60,9 +98,9 @@ export function makeRng(seed: number): () => number {
 }
 export const floorCells = (hall: Hall) => hall.cells.flatMap((c, i) => (c === 'floor' ? [i] : []));
 
-export function randomFire(rng: () => number, hall: Hall): Fire {
+export function randomFire(rng: () => number, hall: Club): Fire {
   const floor = floorCells(hall);
-  const ids = ['main', 'kitchen', 'garden', 'terrace'];
+  const ids = hall.plan.doors.map((d) => d.id);
   const pick = (p: number) => { const a = rng(); const b = rng(); return a < p ? ids[Math.floor(b * ids.length)] : null; };
   return { start: floor[Math.floor(rng() * floor.length)], pace: 3 + rng() * 7, lean: Math.floor(rng() * 4), locked: pick(0.4), cut: rng() * 40, dead: pick(0.25) };
 }
@@ -91,80 +129,85 @@ export function smokeOrder(f: Fire, hall: Hall): number[] {
     .sort((a, b) => a.k - b.k || a.c - b.c).map((v) => v.c);
 }
 
-/** Runs one fire. Two groups share the floor: people who follow the guide, and people who run to the door they know. */
-export function burn(hall: Hall, f: Fire, guide: Guide, onFrame?: (t: number, fr: Frame) => void): Result {
-  const n = hall.cells.length;
-  const order = smokeOrder(f, hall);
+/**
+ * Runs one fire. Four groups share the floor: people who follow the boxes, people who run to the door they came in by,
+ * people who run down to the back rooms, and people who found a locked door and now know better.
+ *
+ * A box only knows its own place: smoke on its own square, its own door contact, its own battery. It calls or it sends
+ * people back. It never knows about queues or about smoke round the corner, and neither does this model.
+ */
+export function burn(club: Club, f: Fire, guide: Guide, onFrame?: (t: number, fr: Frame) => void): Result {
+  const n = club.cells.length;
+  const { squares, guests, staff } = club.plan;
+  const order = smokeOrder(f, club);
   const smoke = new Uint8Array(n);
-  const people = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]; // follow, main-door, lost (runs down)
-  const club = floorCells(hall).filter((c) => !isKitchen(c));
-  const kitchen = floorCells(hall).filter((c) => c < 2 * COLS);
+  const people = Array.from({ length: 4 }, () => new Float32Array(n));
+  const [follow, habit, down, wise] = people;
+  const back = [...squares].map((q) => q === 'K' || q === 'T');
+  const floor = floorCells(club);
+  const front = floor.filter((c) => !back[c]);
+  const kitchen = floor.filter((c) => squares[c] === 'K');
   const share = guide === 'none' ? 0 : FOLLOW;
-  for (const c of club) {
-    const g = GUESTS / club.length;
-    people[0][c] = g * share;
-    people[2][c] = g * (1 - share) * FOLLOW_PANIC_DOWN;
-    people[1][c] = g * (1 - share) * (1 - FOLLOW_PANIC_DOWN);
+  const lost = kitchen.length ? FOLLOW_PANIC_DOWN : 0;
+  for (const c of front) {
+    const g = club.plan.crowd ? club.plan.crowd[c] : guests / front.length;
+    follow[c] = g * share; down[c] = g * (1 - share) * lost; habit[c] = g * (1 - share) * (1 - lost);
   }
-  for (const c of kitchen) { people[0][c] = (STAFF / kitchen.length) * share; people[1][c] = (STAFF / kitchen.length) * (1 - share); }
-  const total = GUESTS + STAFF;
-  let out = 0; let caught = 0; let caughtKitchen = 0; let lastOut = 0; let taken = -1; let mainsDead = false; let key = '';
-  const open = hall.exits.filter((e) => e.id !== f.locked);
-  let fields = new Map<string, Int16Array>();
-  let known = field(hall, open.map((e) => e.cell), smoke);
-  let down = field(hall, [cellIndex(8, 1, COLS)], smoke);
-  const inside = () => people[0].reduce((a, b) => a + b, 0) + people[1].reduce((a, b) => a + b, 0) + people[2].reduce((a, b) => a + b, 0);
+  for (const c of kitchen) { follow[c] = (staff / kitchen.length) * share; habit[c] = (staff / kitchen.length) * (1 - share); }
+  const crowd = (c: number) => follow[c] + habit[c] + down[c] + wise[c];
+  const inside = () => { let t = 0; for (const c of floor) t += crowd(c); return t; };
+  const move = (from: Float32Array, to: Float32Array) => { for (const c of floor) { to[c] += from[c]; from[c] = 0; } };
+  const first = club.exits[0];
+  let out = 0; let caught = 0; let caughtBack = 0; let lastOut = 0; let taken = 0; let changed = true; let mains = true;
+  let toCalls: Int16Array = new Int16Array(n); let toAny = toCalls; let toOpen = toCalls; let toFirst = toCalls; let toDown = toCalls; let calling: string[] = [];
   for (let t = 0; t < LIMIT; t++) {
     const want = Math.min(order.length, 1 + Math.floor(t / f.pace));
-    if (want !== taken) {
-      for (let i = Math.max(0, taken); i < want; i++) {
-        const c = order[i]; smoke[c] = 1;
-        for (const g of people) { if (isKitchen(c)) caughtKitchen += g[c]; caught += g[c]; g[c] = 0; }
-      }
-      taken = want; key = '';
+    for (; taken < want; taken++) {
+      const c = order[taken]; smoke[c] = 1; changed = true;
+      const k = crowd(c); caught += k; if (back[c]) caughtBack += k;
+      for (const g of people) g[c] = 0;
     }
-    if (guide === 'mains' && !mainsDead && t >= f.cut) { mainsDead = true; for (let c = 0; c < n; c++) { people[1][c] += people[0][c]; people[0][c] = 0; } }
-    if (!key) {
-      key = 'x';
-      fields = new Map(open.filter((e) => !smoke[e.cell]).map((e) => [e.id, field(hall, [e.cell], smoke)]));
-      known = field(hall, open.filter((e) => !smoke[e.cell]).map((e) => e.cell), smoke);
-      down = field(hall, [cellIndex(8, 1, COLS)], smoke);
+    if (guide === 'mains' && mains && t >= f.cut) { mains = false; move(follow, habit); }
+    if (t === 25) move(down, wise);
+    if (changed) {
+      changed = false;
+      const clear = club.exits.filter((e) => !smoke[e.cell]);
+      const calls = clear.filter((e) => e.id !== f.locked && e.id !== f.dead);
+      calling = share && mains ? calls.map((e) => e.id) : [];
+      toAny = field(club, clear.map((e) => e.cell), smoke);
+      toOpen = field(club, clear.filter((e) => e.id !== f.locked).map((e) => e.cell), smoke);
+      toCalls = field(club, calls.map((e) => e.cell), smoke);
+      toFirst = field(club, smoke[first.cell] ? [] : [first.cell], smoke);
+      toDown = field(club, kitchen.length ? [kitchen[Math.floor(kitchen.length * 0.8)]] : [], smoke);
     }
-    if (t === 25) { for (let c = 0; c < n; c++) { people[1][c] += people[2][c]; people[2][c] = 0; } }
-    // Doors
-    for (const e of open) {
+    for (const e of club.exits) {
       if (smoke[e.cell]) continue;
+      if (e.id === f.locked) { for (const g of [habit, down]) { wise[e.cell] += g[e.cell]; g[e.cell] = 0; } continue; }
       let room = 1.3 * e.width;
       for (const g of people) { const go = Math.min(room, g[e.cell]); g[e.cell] -= go; room -= go; out += go; if (go > 0.02) lastOut = t + 1; }
     }
-    // Queue lengths per door steer the followers. A broken box cannot call people to its door.
-    const load: Record<string, number> = {};
-    if (share) for (const e of open) { let q = 0; const d = fields.get(e.id); if (d) for (let c = 0; c < n; c++) if (d[c] >= 0 && d[c] <= 3) q += people[0][c] + people[1][c]; load[e.id] = q / (1.3 * e.width); }
-    const moves: [Float32Array, number, number, number][] = [];
-    const main = fields.get('main');
-    for (let gi = 0; gi < 3; gi++) {
-      const g = people[gi];
-      for (let c = 0; c < n; c++) {
+    const moves: [Float32Array, number, number][] = [];
+    for (const g of people) {
+      for (const c of floor) {
         if (g[c] < 1e-4) continue;
-        let d = known;
-        if (gi === 1 && main && main[c] >= 0 && t < 40) d = main;
-        if (gi === 2) d = down;
-        if (gi === 0) {
-          let best = Infinity;
-          for (const e of open) { if (e.id === f.dead) continue; const fd = fields.get(e.id); if (!fd || fd[c] < 0) continue; const cost = fd[c] * 1.5 + (load[e.id] ?? 0) * 0.8; if (cost < best) { best = cost; d = fd; } }
-        }
+        let d = g === follow ? (toCalls[c] >= 0 ? toCalls : toOpen) : g === habit ? (toFirst[c] >= 0 ? toFirst : toAny) : g === down ? toDown : toOpen;
+        if (g === follow && toCalls[c] === 0 && toOpen[c] !== 0) d = toOpen;
         if (d[c] <= 0) continue;
         let to = -1; const x = c % COLS;
-        for (const m of [x > 0 ? c - 1 : -1, x < COLS - 1 ? c + 1 : -1, c - COLS, c + COLS]) if (m >= 0 && m < n && d[m] >= 0 && d[m] < d[c] && (to < 0 || crowd(people, m) < crowd(people, to))) to = m;
-        if (to >= 0) moves.push([g, c, to, g[c] * 0.65]);
+        for (const m of [x > 0 ? c - 1 : -1, x < COLS - 1 ? c + 1 : -1, c - COLS, c + COLS]) if (m >= 0 && m < n && d[m] >= 0 && d[m] < d[c] && (to < 0 || crowd(m) < crowd(to))) to = m;
+        if (to >= 0) moves.push([g, c, to]);
       }
     }
-    for (const [g, a, b, amount] of moves) { const go = Math.max(0, Math.min(amount, 14 - crowd(people, b), a === STAIRS || b === STAIRS ? 1.2 : 99, g[a])); g[a] -= go; g[b] += go; }
-    if (onFrame) { const sum = new Float32Array(n); for (const g of people) for (let c = 0; c < n; c++) sum[c] += g[c]; onFrame(t, { smoke: order.slice(0, taken), people: sum, caught, out }); }
+    const asked = moves.map(([g, a]) => g[a] * 0.65);
+    moves.forEach(([g, a, b], i) => {
+      const go = Math.max(0, Math.min(asked[i], 14 - crowd(b), squares[a] === 'T' || squares[b] === 'T' ? 1.2 : 99, g[a]));
+      g[a] -= go; g[b] += go;
+    });
+    if (onFrame) { const sum = new Float32Array(n); for (const c of floor) sum[c] = crowd(c); onFrame(t, { smoke: order.slice(0, taken), people: sum, trapped: caught, out, calling }); }
     if (inside() < 0.5) break;
   }
   const left = inside();
-  if (left >= 0.5) { let k = 0; for (const g of people) for (let c = 0; c < n; c++) if (isKitchen(c)) k += g[c]; caught += left; caughtKitchen += k; lastOut = LIMIT; }
-  return { caught: Math.min(total, caught), caughtKitchen, lastOut, out };
+  let leftBack = 0; for (const c of floor) if (back[c]) leftBack += crowd(c);
+  if (left >= 0.5) lastOut = LIMIT;
+  return { trapped: caught + left, smoke: caught, left, trappedBack: caughtBack + leftBack, lastOut, out };
 }
-const crowd = (p: Float32Array[], c: number) => p[0][c] + p[1][c] + p[2][c];

@@ -1,5 +1,4 @@
-import { cellIndex, type Hall } from './hall';
-import { burn, COLS, floorCells, makeRng, randomFire, smokeOrder, STAIRS, type Fire, type Result } from './burn';
+import { burn, COLS, headcount, floorCells, makeRng, randomFire, smokeOrder, type Club, type Fire, type Result } from './burn';
 
 /**
  * The hunter: a random forest learns from every fire which kind of fire traps people,
@@ -7,14 +6,15 @@ import { burn, COLS, floorCells, makeRng, randomFire, smokeOrder, STAIRS, type F
  */
 type Node = { f: number; at: number; l: Node; r: Node } | { v: number };
 const LEAN = 4;
-export const FEATURES = ['start column', 'start row', 'pace', 'leans east', 'leans west', 'leans south', 'leans north', 'main locked', 'side locked', 'garden locked', 'terrace locked', 'main box dead', 'side box dead', 'garden box dead', 'terrace box dead', 'distance to stairs', 'distance to main', 'distance to garden', 'distance to terrace'];
-const DOORS = ['main', 'kitchen', 'garden', 'terrace'];
 const far = (a: number, b: number) => Math.abs((a % COLS) - (b % COLS)) + Math.abs(Math.floor(a / COLS) - Math.floor(b / COLS));
-export function features(f: Fire): number[] {
+/** What the forest sees of a fire: where, how fast, which way, what is locked or broken, and how far it is from each door and narrow place. */
+export function features(f: Fire, hall: Club): number[] {
+  const narrow = [...hall.plan.squares].flatMap((q, i) => (q === 'T' ? [i] : []));
   return [f.start % COLS, Math.floor(f.start / COLS), f.pace,
     ...Array.from({ length: LEAN }, (_, i) => +(f.lean === i)),
-    ...DOORS.map((d) => +(f.locked === d)), ...DOORS.map((d) => +(f.dead === d)),
-    far(f.start, STAIRS), far(f.start, cellIndex(9, 6, COLS)), far(f.start, cellIndex(0, 6, COLS)), far(f.start, cellIndex(8, 9, COLS))];
+    ...hall.exits.map((d) => +(f.locked === d.id)), ...hall.exits.map((d) => +(f.dead === d.id)),
+    narrow.length ? Math.min(...narrow.map((c) => far(f.start, c))) : 0,
+    ...hall.exits.filter((_, i) => i !== 1 || hall.exits.length < 4).map((d) => far(f.start, d.cell))];
 }
 function grow(X: number[][], y: number[], idx: number[], rng: () => number, depth: number): Node {
   const mean = idx.reduce((s, i) => s + y[i], 0) / idx.length;
@@ -45,25 +45,30 @@ export function trainForest(X: number[][], y: number[], rng: () => number, trees
 }
 
 export interface Tried { fire: Fire; result: Result; by: 'random' | 'ai' }
-/** A fire is deadly in our model when at least this many people are caught in smoke. */
-export const DEADLY = 12;
-export const kindOf = (f: Fire) => `${f.start}|${f.locked}|${f.lean}`;
+/** A fire counts as a trap when at least 12 of 104 people are trapped. Other plans use the same share. */
+export const trapAt = (club: Club) => (headcount(club.plan) * 12) / 104;
+/** Two fires are the same kind when start, direction, locked door and broken box are the same. Only the speed may differ. */
+export const kindOf = (f: Fire) => `${f.start}|${f.locked}|${f.lean}|${f.dead}`;
 
-/** Yields after every fire so a page can draw it. The first 250 are random, then the forest chooses. */
-export function* hunt(hall: Hall, budget: number, seed: number, useAi = true): Generator<Tried> {
+export const FIRST = 200;
+
+/** Yields after every fire so a page can draw it. The first FIRST are random, then the forest chooses. */
+export function* hunt(hall: Club, budget: number, seed: number, useAi = true): Generator<Tried> {
   const rng = makeRng(seed);
   const X: number[][] = []; const y: number[] = []; const seen = new Set<string>();
   const run = (fire: Fire, by: Tried['by']): Tried => {
     const result = burn(hall, fire, 'boxes');
-    X.push(features(fire)); y.push(result.caught); seen.add(kindOf(fire));
+    X.push(features(fire, hall)); y.push(result.trapped); seen.add(kindOf(fire));
     return { fire, result, by };
   };
-  const first = useAi ? Math.min(250, budget) : budget;
-  for (let i = 0; i < first; i++) yield run(randomFire(rng, hall), 'random');
+  // Fair to both: neither side may try the same kind of fire twice while new kinds are left
+  const fresh = () => { let f = randomFire(rng, hall); for (let i = 0; i < 200 && seen.has(kindOf(f)); i++) f = randomFire(rng, hall); return f; };
+  const first = useAi ? Math.min(FIRST, budget) : budget;
+  for (let i = 0; i < first; i++) yield run(fresh(), 'random');
   while (X.length < budget) {
     const guess = trainForest(X, y, rng);
     const pool = Array.from({ length: 1200 }, () => randomFire(rng, hall)).filter((f) => !seen.has(kindOf(f)))
-      .map((f) => { const g = guess(features(f)); return { f, s: g.mean + 0.6 * g.spread }; }).sort((a, b) => b.s - a.s);
+      .map((f) => { const g = guess(features(f, hall)); return { f, s: g.mean + 0.6 * g.spread }; }).sort((a, b) => b.s - a.s);
     let n = 0; const here = new Set<string>();
     for (const { f } of pool) {
       if (n >= 50 || X.length >= budget) break;
@@ -71,15 +76,18 @@ export function* hunt(hall: Hall, budget: number, seed: number, useAi = true): G
       here.add(kindOf(f)); n++;
       yield run(f, 'ai');
     }
-    if (!n) yield run(randomFire(rng, hall), 'random');
+    if (!n) yield run(fresh(), 'random');
   }
 }
 
 /** What one box can and cannot know. It sees smoke at its own place only, so the same reading can need two different answers. */
 export interface BoxCheck { box: string; name: string; sure: number; addSensor: string | null; sureAfter: number }
-export function checkBoxes(hall: Hall, fires: readonly Fire[], at = 15): BoxCheck[] {
-  const boxes = [...hall.exits.map((e) => ({ id: e.id, name: e.name, cell: e.cell })), { id: 'stairs', name: 'Kitchen stairs', cell: STAIRS }];
-  const spots = [...boxes, { id: 'kitchen-room', name: 'Kitchen', cell: cellIndex(7, 1, COLS) }, { id: 'stage', name: 'In front of the stage', cell: cellIndex(5, 4, COLS) }];
+export function checkBoxes(hall: Club, fires: readonly Fire[], at = 15): BoxCheck[] {
+  const stair = hall.plan.squares.indexOf('T');
+  const boxes = [...hall.exits.map((e) => ({ id: e.id, name: e.name, cell: e.cell })), ...(stair >= 0 ? [{ id: 'stairs', name: 'Kitchen stairs', cell: stair }] : [])];
+  const room = hall.plan.squares.indexOf('K');
+  const middle = floorCells(hall).filter((c) => hall.plan.squares[c] === '.');
+  const spots = [...boxes, ...(room >= 0 ? [{ id: 'kitchen-room', name: 'Kitchen', cell: room }] : []), { id: 'floor', name: 'Middle of the floor', cell: middle[Math.floor(middle.length / 2)] }];
   const rows = fires.map((f) => { const s = new Set(smokeOrder(f, hall).slice(0, 1 + Math.floor(at / f.pace))); return { s, f }; });
   const vote = (box: (typeof boxes)[0], sensors: number[]) => {
     const t = new Map<string, Map<string, number>>();
@@ -100,7 +108,7 @@ export function checkBoxes(hall: Hall, fires: readonly Fire[], at = 15): BoxChec
   });
 }
 /** The right answer at one place: come this way, or go somewhere else. */
-function answer(hall: Hall, smoke: Set<number>, f: Fire, cell: number): string {
+function answer(hall: Club, smoke: Set<number>, f: Fire, cell: number): string {
   if (smoke.has(cell)) return 'stay away';
   const q = [cell]; const seen = new Set(q);
   for (let h = 0; h < q.length; h++) {
