@@ -1,14 +1,26 @@
 # SoundHalo
 
-**In a fire, the exits talk.**
+**In a fire, follow Halo.**
 
-Exit signs do not help in thick smoke, in a dark club, or if you are blind. SoundHalo turns any old phone or tablet placed at a door into a talking exit, and tells every hotel guest the clear way out in the form they can use: spoken voice with directional sound (blind guests), large high-contrast text (deaf guests), or distinct vibration patterns (deafblind guests). Guests who cannot use stairs are never sent down stairs and are assigned the first free staff member.
+Nobody reads a phone while running. People run to the door they came in by, and they run after other people. So SoundHalo gives them somebody to run after.
+
+**Halo** is a running figure on the screens a club already has. When the alarm starts, the club's music stops by itself, Halo runs towards a clear door, and calls from that side for guests who cannot see him. When smoke reaches a door, he turns round on every screen at once. Phones are only helpers: they shake for deaf guests, speak for blind guests, and guide hotel guests from their own room.
 
 One system handles **three dangers** (Fire, Tsunami, and Earthquake) plus a live link to India's official **NDMA SACHET** CAP RSS alert feed, built with Goa's coastal hospitality realities in mind.
 
 ---
 
-## Five links to try in 3 minutes
+## Try Halo first
+
+- **Halo on a real screen (`/?halo-demo`)**: press *Start the music*, then *Start a fire*, then *Smoke at main door*. Open the opposite screen on a second laptop and both turn together.
+- **Meet Halo (`/?night`)**: the same idea explained inside the 3D club, with the crowd from the real simulation.
+- **Club desk (`/?club-desk`)**: links for each screen, talking exits and table cards.
+
+The rule that picks Halo's direction is `src/shared/halo.ts`. A test checks every mix of open doors on every pair of doors: he never runs towards a door that is not open. If a screen loses its link for 12 seconds in an alarm, Halo withdraws and the screen says to follow the exit signs and staff.
+
+**Not proven yet:** Halo has not run on a real club's LED wall, and we have not measured how many people follow him. In the crowd simulation that number is our assumption.
+
+## Five more links
 
 Start the server (`npm run dev`, port 3000) and open:
 
