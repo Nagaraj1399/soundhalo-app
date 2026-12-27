@@ -105,6 +105,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   const [coachLoading, setCoachLoading] = useState(false);
   const [coachPoints, setCoachPoints] = useState<string[] | null>(null);
   const [coachError, setCoachError] = useState<string | null>(null);
+  const [cameraStarting, setCameraStarting] = useState(false);
 
   const video = useRef<HTMLVideoElement>(null);
   const stopCamera = useRef<(() => void) | null>(null);
@@ -234,7 +235,9 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
     post('smoke', { zone: z, on: !view.smoke.includes(z) }).catch((e: Error) => setError(e.message));
   };
   const watch = async () => {
+    if (cameraStarting || stopCamera.current) return;
     setError(null);
+    setCameraStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: 960 } });
       const v = video.current;
@@ -244,7 +247,8 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
       let on = true;
       const at = zone;
       stopCamera.current = () => { on = false; stream.getTracks().forEach((t) => t.stop()); v.srcObject = null; stopCamera.current = null; setCamera(null); };
-      setCamera('Watching');
+      setCamera('Reading...');
+      setCameraStarting(false);
       const c = document.createElement('canvas');
       while (on) {
         c.width = 640;
@@ -258,10 +262,13 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
     } catch (e) {
       stopCamera.current?.();
       setError(e instanceof Error ? e.message : 'The camera could not start.');
+    } finally {
+      setCameraStarting(false);
     }
   };
 
   const readPlan = async () => {
+    if (readingPlan) return;
     setPlanError(null);
     setPlanStatus(null);
     if (!planFile) {
@@ -316,6 +323,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
   };
 
   const askCoach = async () => {
+    if (coachLoading) return;
     setCoachError(null);
     setCoachLoading(true);
     try {
@@ -746,7 +754,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
           </div>
           <div className="mt-4 space-y-3 border-t border-line pt-4">
             <Button tone="quiet" disabled={coachLoading} onClick={() => void askCoach()}>
-              {coachLoading ? 'Checking drill report...' : 'What should we improve?'}
+              {coachLoading ? 'Thinking...' : 'What should we improve?'}
             </Button>
             {coachError && <p role="alert" className="font-medium text-red-700 dark:text-red-300">{coachError}</p>}
             {coachPoints && (
@@ -842,7 +850,9 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
           </label>
           <video ref={video} muted playsInline className={camera ? 'w-full rounded-lg' : 'hidden'} />
           {camera && <p role="status">{camera}</p>}
-          <Button tone="quiet" onClick={() => (camera ? stopCamera.current?.() : void watch())}>{camera ? 'Stop camera' : 'Start camera'}</Button>
+          <Button tone="quiet" disabled={cameraStarting} onClick={() => (camera ? stopCamera.current?.() : void watch())}>
+            {camera ? 'Stop camera' : cameraStarting ? 'Reading...' : 'Start camera'}
+          </Button>
           <p className="text-sm text-slate-600 dark:text-slate-300">While the camera is on, one picture every few seconds goes to Google Gemini. Pictures are not stored here.</p>
         </section>
       </div>
@@ -867,7 +877,7 @@ export function HotelDesk({ opened = null, embedded = false }: { opened?: Hotel 
               One straight corridor with stairs A on the left and stairs B on the right, up to 10 columns. The picture is shrunk in your browser and sent to Google Gemini. It is not stored.
             </p>
             <Button tone="quiet" disabled={readingPlan} onClick={() => void readPlan()}>
-              {readingPlan ? 'Reading floor plan...' : 'Read my floor plan'}
+              {readingPlan ? 'Reading...' : 'Read my floor plan'}
             </Button>
           </div>
           <form

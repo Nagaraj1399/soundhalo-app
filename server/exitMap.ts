@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { GoogleGenAI } from '@google/genai';
+import { callGeminiJson } from './gemini';
 
 export interface ExitMapResult {
   readable: boolean;
@@ -79,16 +79,15 @@ export function registerExitMapRoutes(app: Express): void {
       return void res.status(503).json({ error: 'Reading exit maps needs a Gemini key on this server. You can still type your steps below.' });
     }
     try {
-      const out = await new GoogleGenAI({ apiKey }).interactions.create({
-        model: process.env.GEMINI_MODEL?.trim() || 'gemini-helium',
-        store: false,
-        system_instruction: SYSTEM_INSTRUCTION,
+      const out = await callGeminiJson({
+        apiKey,
+        tag: 'exit-map',
+        systemInstruction: SYSTEM_INSTRUCTION,
         input: [
           { type: 'image', mime_type: 'image/jpeg', data: image },
           { type: 'text', text: `Read the evacuation map starting from room ${room}.` },
         ],
-        generation_config: { thinking_level: 'low' },
-        response_format: {
+        responseFormat: {
           type: 'text',
           mime_type: 'application/json',
           schema: {
@@ -102,9 +101,8 @@ export function registerExitMapRoutes(app: Express): void {
           },
         },
       });
-      res.json(parseExitMap(out.output_text ?? '{}'));
-    } catch (e) {
-      console.error('Exit map read failed:', e instanceof Error ? e.message : e);
+      res.json(parseExitMap(out.outputText));
+    } catch {
       res.status(502).json({ error: 'The exit map AI did not answer. Try again or type your steps.' });
     }
   });

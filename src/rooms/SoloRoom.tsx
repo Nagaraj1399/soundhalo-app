@@ -23,7 +23,7 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
   const [practice, setPractice] = useState(false);
   const [talking, setTalking] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
-  const [hearing, setHearing] = useState(false);
+  const [hearingState, setHearingState] = useState<'idle' | 'recording' | 'reading'>('idle');
   const [note, setNote] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [label, setLabel] = useState('');
@@ -32,7 +32,9 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
   const last = useRef(0);
   const speakingUntil = useRef(0);
   const talkingRef = useRef(false);
+  const hearingRef = useRef<'idle' | 'recording' | 'reading'>('idle');
   talkingRef.current = talking;
+  hearingRef.current = hearingState;
 
   const stop = useCallback(() => {
     listener.current?.stop();
@@ -107,11 +109,14 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
 
   const hear = async () => {
     const l = listener.current;
-    if (!l) return;
+    if (!l || hearingRef.current !== 'idle') return;
     setNote(null);
-    setHearing(true);
+    hearingRef.current = 'recording';
+    setHearingState('recording');
     try {
       const clip = await l.record(CLIP_MS);
+      hearingRef.current = 'reading';
+      setHearingState('reading');
       const res = await fetch('/api/conversation/hear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -124,7 +129,8 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
     } catch (e) {
       setNote(e instanceof Error ? e.message : 'The words could not be read.');
     } finally {
-      setHearing(false);
+      hearingRef.current = 'idle';
+      setHearingState('idle');
     }
   };
 
@@ -180,8 +186,9 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
             <button
               type="button"
               autoFocus
+              disabled={hearingState !== 'idle'}
               onClick={() => { setAlert(null); setTalking(true); void hear(); }}
-              className="min-h-18 w-full cursor-pointer rounded-full bg-white px-6 text-2xl font-bold text-slate-950"
+              className="min-h-18 w-full cursor-pointer rounded-full bg-white px-6 text-2xl font-bold text-slate-950 disabled:opacity-50"
             >
               See what they say
             </button>
@@ -233,8 +240,8 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
           )}
         </div>
         {note && <p role="status" className="text-lg font-medium">{note}</p>}
-        <Button className="min-h-16 w-full text-xl" disabled={hearing} onClick={hear}>
-          {hearing ? 'Listening to them now' : 'Listen again'}
+        <Button className="min-h-16 w-full text-xl" disabled={hearingState !== 'idle'} onClick={() => void hear()}>
+          {hearingState === 'recording' ? 'Listening to them now' : hearingState === 'reading' ? 'Reading...' : 'Listen again'}
         </Button>
         <Card>
           <h2 className="font-display text-xl font-semibold">Say this aloud for me</h2>
@@ -279,7 +286,9 @@ export function SoloRoom({ onLeave }: { onLeave: () => void }) {
         <>
           <p className="text-lg">Leave this page open and the phone plugged in. Put it where you can see or feel it.</p>
           <p data-testid="hearing" className="text-slate-600 dark:text-slate-300">Hearing now: {label || 'nothing clear'}</p>
-          <Button className="w-full" onClick={() => { setTalking(true); void hear(); }}>Read what someone is saying</Button>
+          <Button className="w-full" disabled={hearingState !== 'idle'} onClick={() => { setTalking(true); void hear(); }}>
+            {hearingState === 'reading' ? 'Reading...' : 'Read what someone is saying'}
+          </Button>
           <div className="flex flex-wrap gap-3">
             <Button tone="quiet" onClick={() => setAlert('door')}>Try the door alert</Button>
             <Button tone="quiet" onClick={stop}>Stop listening</Button>

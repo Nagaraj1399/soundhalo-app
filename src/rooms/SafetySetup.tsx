@@ -53,7 +53,7 @@ export function SafetySetup({ plan, onSaved }: { plan: SafetyPlan; onSaved: (p: 
   const readExitMap = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || readingMap) return;
     setMapError(null);
     setMapStatus(null);
     const room = mapRoom.trim();
@@ -126,9 +126,10 @@ export function SafetySetup({ plan, onSaved }: { plan: SafetyPlan; onSaved: (p: 
         </label>
         <label
           htmlFor="exit-map-photo"
-          className={`flex min-h-14 w-full cursor-pointer items-center justify-center rounded-full border border-line bg-card px-6 text-center text-lg font-semibold hover:border-slate-400 focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-brand-500 dark:focus-within:outline-white ${readingMap ? 'opacity-50' : ''}`}
+          aria-disabled={readingMap}
+          className={`flex min-h-14 w-full items-center justify-center rounded-full border border-line bg-card px-6 text-center text-lg font-semibold hover:border-slate-400 focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-brand-500 dark:focus-within:outline-white ${readingMap ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}
         >
-          <span>{readingMap ? 'Reading the exit map...' : 'Take a photo of the exit map'}</span>
+          <span>{readingMap ? 'Reading...' : 'Take a photo of the exit map'}</span>
           <input
             id="exit-map-photo"
             type="file"

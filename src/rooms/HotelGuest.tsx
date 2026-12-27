@@ -891,6 +891,7 @@ export function HotelGuest({
   };
 
   const askQuestion = async () => {
+    if (asking) return;
     if (recording) {
       stopAskRef.current?.(false);
       return;
@@ -1530,7 +1531,7 @@ export function HotelGuest({
                 {recording
                   ? hi ? 'सुन रहा हूँ… भेजने के लिए दबाएँ' : 'Listening... tap to send'
                   : asking
-                    ? hi ? 'जवाब देख रहा हूँ…' : 'Checking your question...'
+                    ? hi ? 'सोच रहा हूँ...' : 'Thinking...'
                     : hi ? 'सवाल पूछें' : 'Ask a question'}
               </Button>
               <p id="ask-note" className="text-sm text-slate-600 dark:text-slate-300">

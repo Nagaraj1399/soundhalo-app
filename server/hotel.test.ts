@@ -346,6 +346,30 @@ test('hotelAi parsers validate floor plans, cap ask answers to 40 words, and enf
   assert.equal(badPlan.readable, false);
   assert.match(badPlan.problem, /duplicate/i);
 
+  const trimmed = parseFloorPlan(
+    JSON.stringify({
+      readable: true,
+      floor: '3',
+      top: ['', ' ', '301', '', '303', '304', ''],
+      bottom: ['', '', '306', '', '308', '', '', ''],
+    }),
+  );
+  assert.equal(trimmed.readable, true);
+  assert.deepEqual(trimmed.top, ['301', '', '303', '304']);
+  assert.deepEqual(trimmed.bottom, ['306', '', '308', '']);
+
+  const oneSideEmptyAtEdge = parseFloorPlan(
+    JSON.stringify({
+      readable: true,
+      floor: '3',
+      top: ['', '301', '302'],
+      bottom: ['305', '306'],
+    }),
+  );
+  assert.equal(oneSideEmptyAtEdge.readable, true);
+  assert.deepEqual(oneSideEmptyAtEdge.top, ['', '301', '302']);
+  assert.deepEqual(oneSideEmptyAtEdge.bottom, ['305', '306', '']);
+
   const facts = buildAskFacts('302', { floor: '3', top: ['301', '302', '', '304', '305'], bottom: ['306', '307', '308', '309', '310'] }, 'en');
   assert.match(facts, /Guest room: 302/);
   assert.match(facts, /doors to pass: 2/);
