@@ -1,6 +1,6 @@
 {
   "name": "SoundHalo",
-  "description": "Fire guidance for deaf and blind hotel guests: a way out that avoids smoke, in text or speech, and a live rescue list for staff.",
+  "description": "In a fire, follow the light. The club's own party lights paint the way out on the floor. No phone needed.",
   "requestFramePermissions": [
     "microphone",
     "camera"
