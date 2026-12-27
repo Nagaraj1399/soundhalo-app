@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_HALL, cellIndex } from '../shared/hall';
 import { createCrowdSimulation, stepCrowd, type CrowdMode, type CrowdSimulation } from '../shared/crowd';
 import { LazyClub } from '../twin/LazyClub';
+import { CHANNELS, RIG, aimAt, dmxFrame, weakDoors, type Aim } from '../shared/lightPath';
 import { HaloSound } from './HaloScreen';
 
 /**
  * The club in 3D, with the visitor in charge of the fire.
- * Every person moves by the crowd simulation; Halo only ever runs to doors the tested rules call clear.
+ * Every person moves by the crowd simulation. The club's own moving lights draw the way out on the floor,
+ * and only ever to doors the tested rules call clear.
  */
 const COUNT = 80;
 const FOLLOW = 0.7;
@@ -15,9 +17,8 @@ const FIRE = [cellIndex(6, 1), cellIndex(7, 1)];
 const exitCell = (id: string) => DEFAULT_HALL.exits.find((e) => e.id === id)!.cell;
 const MAIN = exitCell('main');
 const GARDEN = exitCell('garden');
-const HOST = { x: 0, y: 0.55, z: -5.12, yaw: 0, pose: 'waving' as const };
 
-type Stage = 'ready' | 'party' | 'fire' | 'done';
+type Stage = 'ready' | 'party' | 'doors' | 'fire' | 'done';
 interface Mark { at: number; smoke: number[] }
 
 const fresh = (mode: CrowdMode) => createCrowdSimulation(mode, { count: COUNT, seed: 202604, compliance: FOLLOW });
@@ -64,7 +65,15 @@ export function HaloDemo() {
     setTimes({});
     setHud({ out: 0, time: 0 });
     setStage('party');
-    later(500, () => { void sound.current?.say('hi'); });
+  };
+
+  /** The nightly half-minute: the lamps leave the show and rest on every door. */
+  const doors = () => {
+    stopTimers();
+    sound.current?.setMusic(false);
+    setStage('doors');
+    later(500, () => { void sound.current?.say('doors'); });
+    later(8500, () => { sound.current?.setMusic(true); setStage('party'); });
   };
 
   const ignite = (m: CrowdMode, start = FIRE) => {
@@ -143,7 +152,16 @@ export function HaloDemo() {
     return () => cancelAnimationFrame(raf);
   }, [stage, mode]);
 
-  const calm = stage === 'ready' || stage === 'party';
+  const calm = stage === 'ready' || stage === 'party' || stage === 'doors';
+  const [desk, setDesk] = useState(false);
+  const [rows, setRows] = useState<{ id: number; aim: Aim; on: boolean }[]>([]);
+  const lastAim = useRef(new Map<number, Aim>());
+  const onRig = (spots: { id: number; x: number; z: number; on: boolean }[]) => setRows(spots.map((s) => {
+    const aim = aimAt(RIG[s.id - 1], s, lastAim.current.get(s.id));
+    lastAim.current.set(s.id, aim);
+    return { id: s.id, aim, on: s.on };
+  }));
+  const frame = desk ? dmxFrame(new Map(rows.map((w) => [w.id, { aim: w.aim, level: w.on ? 1 : 0, rgb: [45, 255, 132] as [number, number, number] }]))) : null;
   const withHalo = mode === 'with';
   const stuck = stage === 'fire' && !anyClear(smoke);
   const btn = 'min-h-12 cursor-pointer rounded-xl px-5 text-base font-semibold sm:text-lg';
@@ -156,11 +174,11 @@ export function HaloDemo() {
   const caption = stuck
     ? 'No door is clear. Stay low. Follow the staff.'
     : stage === 'fire' && !withHalo
-      ? 'The same fire, without Halo. Most people run to the door they came in by.'
+      ? 'The same fire, without the lights. Most people run to the door they came in by.'
       : stage === 'fire' && smoke.includes(MAIN) && !smoke.includes(GARDEN)
-        ? 'Smoke at the main door. Halo turns round, and people turn with him.'
+        ? 'Smoke at the main door. The lights turn, and people turn with them.'
         : stage === 'fire'
-          ? 'The music stopped. Follow Halo on the walls.'
+          ? 'The music stopped. The floor in front of you moves to a clear door.'
           : '';
 
   return (
@@ -173,8 +191,10 @@ export function HaloDemo() {
         talkingExits={withHalo && !calm}
         haloScreens
         haloLead={withHalo && leading && !stuck}
-        haloHost={calm ? HOST : null}
-        shot={calm ? (portrait ? [0.4, 3.5, 6.4, 0, 1.3, -5] : [1.5, 3.1, 2.3, 0.1, 1.3, -5]) : undefined}
+        lightGuide
+        showDoors={stage === 'doors'}
+        onRig={desk ? onRig : undefined}
+        shot={stage === 'ready' || stage === 'party' ? (portrait ? [0.5, 5.2, 10.5, 0, 0.9, -2.5] : [2.6, 4.4, 8.6, -0.2, 1.0, -2.4]) : undefined}
         onCellClick={stage === 'party' ? (c) => ignite('with', [c]) : stage === 'fire' && withHalo ? (c) => toggleSmoke(c) : undefined}
         niceCrowd
         className="h-full w-full !rounded-none"
@@ -182,6 +202,7 @@ export function HaloDemo() {
 
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-4 bg-gradient-to-b from-black/75 to-transparent p-4 sm:p-6">
         <a href="/" className="pointer-events-auto font-display text-lg font-bold hover:underline sm:text-xl">SoundHalo</a>
+        <button type="button" aria-pressed={desk} onClick={() => setDesk((d) => !d)} className="pointer-events-auto ml-auto min-h-11 cursor-pointer rounded-xl bg-black/50 px-4 text-sm font-semibold hover:bg-black/80">Light desk</button>
         {!calm && (
           <dl className="flex gap-6 text-right">
             <div>
@@ -196,19 +217,39 @@ export function HaloDemo() {
         )}
       </div>
 
+      {frame && (
+        <aside aria-label="Light desk" className="pointer-events-none absolute left-4 top-20 max-h-[58vh] overflow-hidden rounded-2xl bg-black/80 p-4 text-xs sm:left-6 sm:text-sm">
+          <table className="border-separate border-spacing-x-3 text-right tabular-nums">
+            <thead className="text-slate-300"><tr><th className="font-medium">Lamp</th><th className="font-medium">Turn</th><th className="font-medium">Tip</th><th className="font-medium">DMX out</th></tr></thead>
+            <tbody>
+              {rows.map((w) => (
+                <tr key={w.id} className={w.on ? '' : 'text-slate-500'}>
+                  <td>{w.id}</td><td>{Math.round(w.aim.pan)}°</td><td>{Math.round(w.aim.tilt)}°</td>
+                  <td className="font-mono text-[#5dff9d]">{[...frame.slice((w.id - 1) * CHANNELS, (w.id - 1) * CHANNELS + 5)].map((n) => String(n).padStart(3, '0')).join(' ')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-3 text-slate-200">{weakDoors().length ? `Weak light at: ${weakDoors().join(', ')}` : 'Checked: at least two lamps reach every door.'}</p>
+        </aside>
+      )}
+
       <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-4 bg-gradient-to-t from-black via-black/70 to-transparent px-4 pb-5 pt-16 text-center sm:pb-7">
         {stage === 'ready' && (
           <>
-            <h1 className="font-display text-4xl font-bold sm:text-6xl">In a fire, follow Halo.</h1>
+            <h1 className="font-display text-4xl font-bold sm:text-6xl">In a fire, follow the light.</h1>
             <button type="button" onClick={party} className={`${btn} min-h-14 bg-[#39ff88] px-8 text-[#04230f]`}>Start the music</button>
           </>
         )}
         {stage === 'party' && (
           <>
-            <p className="font-display text-2xl font-bold sm:text-4xl">Your turn. Start a fire.</p>
-            <button type="button" onClick={() => ignite('with')} className={`${btn} min-h-14 bg-[#ff5a2b] px-8 text-[#250700]`}>Start a fire</button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button type="button" onClick={doors} className={`${btn} min-h-14 bg-white px-7 text-black`}>Show the exits</button>
+              <button type="button" onClick={() => ignite('with')} className={`${btn} min-h-14 bg-[#ff5a2b] px-8 text-[#250700]`}>Start a fire</button>
+            </div>
           </>
         )}
+        {stage === 'doors' && <p role="status" className="font-display max-w-4xl text-xl font-bold sm:text-3xl" style={{ textWrap: 'balance' }}>Every night, between two songs: the show lights rest on every way out.</p>}
         {stage === 'fire' && (
           <>
             <p role="status" className="font-display max-w-4xl text-xl font-bold sm:text-3xl" style={{ textWrap: 'balance' }}>{caption}</p>
@@ -224,21 +265,20 @@ export function HaloDemo() {
           <>
             <div className="flex flex-wrap justify-center gap-x-14 gap-y-2" role="status">
               {times.with !== undefined && (
-                <p><span className="font-display block text-6xl font-bold text-[#5dff9d] sm:text-8xl">{Math.round(times.with)} s</span><span className="text-lg font-semibold">with Halo</span></p>
+                <p><span className="font-display block text-6xl font-bold text-[#5dff9d] sm:text-8xl">{Math.round(times.with)} s</span><span className="text-lg font-semibold">with the lights</span></p>
               )}
               {times.without !== undefined && (
-                <p><span className="font-display block text-6xl font-bold text-[#ffb27a] sm:text-8xl">{Math.round(times.without)} s</span><span className="text-lg font-semibold">without Halo</span></p>
+                <p><span className="font-display block text-6xl font-bold text-[#ffb27a] sm:text-8xl">{Math.round(times.without)} s</span><span className="text-lg font-semibold">without</span></p>
               )}
             </div>
             <div className="flex flex-wrap justify-center gap-2">
-              {times.without === undefined && <button type="button" onClick={() => ignite('without')} className={`${btn} bg-[#39ff88] text-[#04230f]`}>Same fire without Halo</button>}
+              {times.without === undefined && <button type="button" onClick={() => ignite('without')} className={`${btn} bg-[#39ff88] text-[#04230f]`}>Same fire without the lights</button>}
               <button type="button" onClick={party} className={plain}>Start again</button>
-              <a href="/?halo-screen" className={`${plain} grid place-items-center`}>Put Halo on a real screen</a>
             </div>
           </>
         )}
         <p className="text-sm text-slate-300">
-          {stage === 'party' ? 'Or tap any spot on the floor.' : 'Simulated people. We assume 7 in 10 follow Halo, still to be tested with a real crowd.'}
+          {stage === 'party' ? 'Or tap any spot on the floor.' : 'Simulated people. We assume 7 in 10 follow the lights, still to be tested with a real crowd.'}
         </p>
       </div>
     </main>
