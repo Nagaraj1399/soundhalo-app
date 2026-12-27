@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { DEFAULT_LAYOUT } from '../shared/building';
+import { DEFAULT_HALL } from '../shared/hall';
 import { SoundHaloLogo } from '../lib/logo';
 import { LazyTwin } from '../twin/LazyTwin';
+import { LazyClub } from '../twin/LazyClub';
+import { ClubDemo } from './ClubDemo';
+import { ClubDesk } from './ClubDesk';
+import { ClubExit } from './ClubExit';
+import { ClubGuest } from './ClubGuest';
+import { ClubScreen } from './ClubScreen';
 import { Demo } from './Demo';
 import { HotelDesk } from './HotelDesk';
 import { HotelGuest } from './HotelGuest';
@@ -81,6 +88,7 @@ function StageStillFireReroute() {
 
 export function Home() {
   const [solo, setSolo] = useState(false);
+  const [heroPlace, setHeroPlace] = useState<'hotel' | 'club'>('hotel');
   const [openingWalk, setOpeningWalk] = useState(false);
   const [walkErr, setWalkErr] = useState<string | null>(null);
 
@@ -97,6 +105,27 @@ export function Home() {
       />
     );
   }
+
+  const exitCode = q.get('exit');
+  const exitId = q.get('id');
+  if (exitCode && /^[A-Z0-9]{8}$/i.test(exitCode) && exitId) {
+    return <ClubExit code={exitCode} exitId={exitId} />;
+  }
+
+  const screenCode = q.get('screen');
+  if (screenCode && /^[A-Z0-9]{8}$/i.test(screenCode)) {
+    return <ClubScreen code={screenCode} />;
+  }
+
+  const clubCode = q.get('club');
+  if (clubCode && /^[A-Z0-9]{8}$/i.test(clubCode)) {
+    const rawAt = q.get('at');
+    const parsedAt = rawAt !== null && /^\d+$/.test(rawAt) ? Number(rawAt) : null;
+    return <ClubGuest code={clubCode} atCell={parsedAt} />;
+  }
+
+  if (q.has('club-demo')) return <ClubDemo />;
+  if (q.has('club-desk')) return <ClubDesk />;
   if (q.has('story')) return <Story />;
   if (q.has('demo')) return <Demo />;
   if (q.has('desk')) return <HotelDesk />;
@@ -125,31 +154,65 @@ export function Home() {
         </a>
         <nav aria-label="Primary" className="hidden items-center gap-6 text-sm font-medium text-slate-300 md:flex">
           <a href="/?story" className="whitespace-nowrap hover:text-white hover:underline">Escape story</a>
-          <a href="/?demo" className="whitespace-nowrap hover:text-white hover:underline">Live drill</a>
+          <a href="/?demo" className="whitespace-nowrap hover:text-white hover:underline">Hotel drill</a>
+          <a href="/?club-demo" className="whitespace-nowrap hover:text-white hover:underline">Club demo</a>
           <a href="/?desk" className="whitespace-nowrap hover:text-white hover:underline">Hotel desk</a>
-          <button
-            type="button"
-            onClick={() => setSolo(true)}
-            className="cursor-pointer whitespace-nowrap hover:text-white hover:underline"
-          >
-            One phone alone
-          </button>
+          <a href="/?club-desk" className="whitespace-nowrap hover:text-white hover:underline">Club desk</a>
         </nav>
       </header>
 
       <main>
-        {/* Live 3D hotel running by itself full width on mobile and cleanly beside left-aligned text on desktop */}
+        {/* Live 3D Hotel or Club running by itself beside left-aligned text */}
         <section className="border-b border-line bg-[#111412]">
           <div className="mx-auto grid max-w-[1400px] lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] lg:items-center">
-            <div className="order-1 h-[240px] w-full sm:h-[320px] lg:order-2 lg:h-[520px]">
-              <LazyTwin
-                layout={DEFAULT_LAYOUT}
-                smoke={[]}
-                route={null}
-                autoplay
-                storyCamera="high"
-                className="h-full w-full rounded-none"
-              />
+            <div className="order-1 flex flex-col lg:order-2">
+              <div className="flex justify-end gap-2 px-5 pt-4 sm:px-8 lg:pr-14" role="tablist" aria-label="Live 3D scene">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={heroPlace === 'hotel'}
+                  onClick={() => setHeroPlace('hotel')}
+                  className={`cursor-pointer rounded-full border px-4 py-1.5 text-sm font-semibold transition ${
+                    heroPlace === 'hotel'
+                      ? 'border-brand-400 bg-brand-500/20 text-white'
+                      : 'border-line bg-[#161b18] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Hotel at night
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={heroPlace === 'club'}
+                  onClick={() => setHeroPlace('club')}
+                  className={`cursor-pointer rounded-full border px-4 py-1.5 text-sm font-semibold transition ${
+                    heroPlace === 'club'
+                      ? 'border-brand-400 bg-brand-500/20 text-white'
+                      : 'border-line bg-[#161b18] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Club at night
+                </button>
+              </div>
+              <div className="h-[240px] w-full sm:h-[320px] lg:h-[500px]">
+                {heroPlace === 'hotel' ? (
+                  <LazyTwin
+                    layout={DEFAULT_LAYOUT}
+                    smoke={[]}
+                    route={null}
+                    autoplay
+                    storyCamera="high"
+                    className="h-full w-full rounded-none"
+                  />
+                ) : (
+                  <LazyClub
+                    hall={DEFAULT_HALL}
+                    smoke={[]}
+                    autoplay
+                    className="h-full w-full rounded-none"
+                  />
+                )}
+              </div>
             </div>
 
             <div className="order-2 px-5 pb-12 pt-5 sm:px-8 lg:order-1 lg:py-20 lg:pl-14 lg:pr-6">
@@ -157,32 +220,60 @@ export function Home() {
                 Hear your way out.
               </h1>
               <p className="mt-5 text-base leading-relaxed text-slate-200 sm:text-lg lg:text-xl">
-                For a blind guest, the exit map on the wall is invisible. SoundHalo turns one photo of it into a hotel you can walk by sound, and points to the clear exit in a fire.
+                {heroPlace === 'hotel'
+                  ? 'For a blind guest, the exit map on the wall is invisible. SoundHalo turns one photo of it into a hotel you can walk by sound, and points to the clear exit in a fire.'
+                  : 'In a dark, loud, smoky club nobody can read exit signs. Any phone or tablet placed at each exit becomes a talking exit that calls people to the clear doors.'}
               </p>
               <div className="mt-7 flex flex-wrap gap-3">
-                <Button
-                  className="min-h-14 px-7 text-lg"
-                  onClick={() => location.assign('/?story')}
-                >
-                  Watch the escape
-                </Button>
-                <Button
-                  tone="quiet"
-                  className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
-                  onClick={() => location.assign('/?demo')}
-                >
-                  Try the live drill
-                </Button>
+                {heroPlace === 'hotel' ? (
+                  <>
+                    <Button
+                      className="min-h-14 px-7 text-lg"
+                      onClick={() => location.assign('/?story')}
+                    >
+                      Watch the escape
+                    </Button>
+                    <Button
+                      tone="quiet"
+                      className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
+                      onClick={() => location.assign('/?club-demo')}
+                    >
+                      Watch the club demo
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      className="min-h-14 px-7 text-lg"
+                      onClick={() => location.assign('/?club-demo')}
+                    >
+                      Watch the club demo
+                    </Button>
+                    <Button
+                      tone="quiet"
+                      className="min-h-14 border-slate-500 bg-[#181d1a] px-7 text-lg text-slate-100 hover:border-slate-300"
+                      onClick={() => location.assign('/?club-desk')}
+                    >
+                      Open the club desk
+                    </Button>
+                  </>
+                )}
               </div>
-              <div className="mt-4">
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
                 <button
                   type="button"
                   disabled={openingWalk}
                   onClick={() => void openWalkDemo()}
                   className="cursor-pointer text-base font-medium text-slate-300 underline hover:text-white disabled:opacity-50"
                 >
-                  {openingWalk ? 'Opening sound walk...' : 'Or walk room 209 by sound now'}
+                  {openingWalk ? 'Opening sound walk...' : 'Walk room 209 by sound'}
                 </button>
+                <a
+                  href="/?demo"
+                  className="text-base font-medium text-slate-300 underline hover:text-white"
+                >
+                  Try the live hotel drill
+                </a>
               </div>
               {walkErr && <p role="alert" className="mt-3 text-sm font-semibold text-red-300">{walkErr}</p>}
             </div>
@@ -210,7 +301,7 @@ export function Home() {
                   Tonight: walk both exits by sound
                 </h2>
                 <p className="text-base text-slate-300">
-                  Guests step along their corridor with earphones, hearing each door pass and the chime from stairs A and B.
+                  Guests step along their corridor with earphones, hearing each door pass and wide-band exit bursts from stairs A and B.
                 </p>
               </div>
             </li>
@@ -218,19 +309,19 @@ export function Home() {
               <StageStillFireReroute />
               <div className="space-y-1">
                 <h2 className="font-display text-2xl font-semibold text-white">
-                  In a fire: the sound moves to the clear exit
+                  In a fire: the sound moves to the clear exits
                 </h2>
                 <p className="text-base text-slate-300">
-                  When smoke blocks one stairwell, the spoken route and directional exit chime shift to the safe side at once.
+                  In hotels and clubs alike, blocked doors fall silent while open exits call people out in clear turns.
                 </p>
               </div>
             </li>
           </ol>
         </section>
 
-        {/* Two existing entries, left-aligned with clean spacing */}
+        {/* Three operator & solo entries, left-aligned with clean spacing */}
         <section aria-label="Other ways to use SoundHalo" className="mx-auto max-w-[1160px] border-t border-line px-5 py-14 sm:px-8 lg:px-14">
-          <div className="grid gap-12 md:grid-cols-2">
+          <div className="grid gap-12 md:grid-cols-3">
             <div className="space-y-4">
               <h2 className="font-display text-2xl font-semibold text-white">I work at a hotel</h2>
               <p className="max-w-md text-base leading-relaxed text-slate-300">
@@ -243,6 +334,27 @@ export function Home() {
               >
                 Open the fire desk
               </Button>
+            </div>
+            <div className="space-y-4">
+              <h2 className="font-display text-2xl font-semibold text-white">I run a club</h2>
+              <p className="max-w-md text-base leading-relaxed text-slate-300">
+                Turn any old phone or tablet at each exit into a talking exit, show the DJ big-screen alert, and print table QR cards.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  tone="quiet"
+                  className="min-h-12 border-slate-500 bg-transparent text-slate-100 hover:border-slate-300"
+                  onClick={() => location.assign('/?club-desk')}
+                >
+                  Open the club desk
+                </Button>
+                <a
+                  href="/?club-demo"
+                  className="inline-flex min-h-12 items-center text-sm font-semibold text-slate-300 underline hover:text-white"
+                >
+                  Crowd demo
+                </a>
+              </div>
             </div>
             <div className="space-y-4">
               <h2 className="font-display text-2xl font-semibold text-white">My hotel does not have this</h2>
@@ -262,7 +374,7 @@ export function Home() {
       </main>
 
       <footer className="mx-auto max-w-[1160px] border-t border-line px-5 py-8 text-sm text-slate-400 sm:px-8 lg:px-14">
-        SoundHalo adds to certified fire alarms and trained hotel staff. It does not replace them.
+        SoundHalo adds to certified fire alarms and trained staff. It does not replace them.
       </footer>
     </div>
   );

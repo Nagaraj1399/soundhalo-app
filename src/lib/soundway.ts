@@ -1,6 +1,7 @@
 import { fireChimePos } from '../shared/walk';
 
 let sharedCtx: AudioContext | null = null;
+let cachedWidebandNoise: AudioBuffer | null = null;
 
 function getCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -8,6 +9,7 @@ function getCtx(): AudioContext | null {
   if (!Ctor) return null;
   if (!sharedCtx || sharedCtx.state === 'closed') {
     sharedCtx = new Ctor();
+    cachedWidebandNoise = null;
   }
   if (sharedCtx.state === 'suspended') {
     void sharedCtx.resume().catch(() => {});
@@ -15,13 +17,37 @@ function getCtx(): AudioContext | null {
   return sharedCtx;
 }
 
-/** Unlocks Web Audio on a user tap so HRTF sounds can play reliably. */
+/** Unlocks Web Audio on a user tap so HRTF and locating sounds can play reliably. */
 export function unlockSpatialAudio(): void {
   const ctx = getCtx();
   if (!ctx) return;
   if (ctx.state === 'suspended') {
     void ctx.resume().catch(() => {});
   }
+}
+
+function getWidebandBurstBuffer(ctx: AudioContext): AudioBuffer {
+  if (cachedWidebandNoise && cachedWidebandNoise.sampleRate === ctx.sampleRate) {
+    return cachedWidebandNoise;
+  }
+  const durSec = 0.095;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * durSec));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  const fade = Math.max(1, Math.floor(ctx.sampleRate * 0.008));
+
+  // Deterministic pseudo-random white noise shaped with smooth onset/release
+  let seed = 0x51a7f319;
+  for (let i = 0; i < len; i++) {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    const white = (seed / 0x100000000) * 2 - 1;
+    let env = 1;
+    if (i < fade) env = i / fade;
+    else if (i > len - fade) env = (len - i) / fade;
+    data[i] = white * env;
+  }
+  cachedWidebandNoise = buf;
+  return buf;
 }
 
 function makePanner(ctx: AudioContext, x: number, y: number, z: number): PannerNode {
@@ -39,39 +65,72 @@ function makePanner(ctx: AudioContext, x: number, y: number, z: number): PannerN
   return p;
 }
 
-/** Soft two-note chime coming from the exit's direction relative to the guest's ears. */
-export function playExitChime(relPos: { x: number; z: number }, gainLevel = 0.24): void {
+/**
+ * Schedules three short wide-band locating noise bursts (200 Hz to 8 kHz) into `dest`.
+ * Wide-band pulses give human ears both interaural time differences (low frequencies)
+ * and head-shadow / pinna cues (high frequencies), making exit localization far clearer
+ * than a narrow-band pure tone.
+ */
+function scheduleWidebandLocatingPulses(ctx: AudioContext, dest: AudioNode, gainLevel: number): void {
+  const buf = getWidebandBurstBuffer(ctx);
+  const now = ctx.currentTime;
+  const offsets = [0, 0.145, 0.29];
+
+  // Band-limit strictly to 200 Hz .. 8000 Hz using cascaded 2nd-order filters
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.setValueAtTime(200, now);
+  hp.Q.setValueAtTime(0.707, now);
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(8000, now);
+  lp.Q.setValueAtTime(0.707, now);
+
+  // Mild presence contour around 2.2 kHz where pinna directional cues are sharpest
+  const presence = ctx.createBiquadFilter();
+  presence.type = 'peaking';
+  presence.frequency.setValueAtTime(2200, now);
+  presence.Q.setValueAtTime(0.9, now);
+  presence.gain.setValueAtTime(3.0, now);
+
+  const outGain = ctx.createGain();
+  outGain.gain.setValueAtTime(gainLevel, now);
+
+  hp.connect(lp);
+  lp.connect(presence);
+  presence.connect(outGain);
+  outGain.connect(dest);
+
+  for (const offset of offsets) {
+    const start = now + offset;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(hp);
+    src.start(start);
+  }
+}
+
+/**
+ * Directional wide-band locating bursts (200 Hz to 8 kHz) panned with HRTF
+ * from the exit's position relative to the listener's head.
+ * Used by hotel Walk it by sound, hotel fire guidance, escape story, and club demo.
+ */
+export function playExitChime(relPos: { x: number; z: number }, gainLevel = 0.28): void {
   const ctx = getCtx();
   if (!ctx) return;
   const panner = makePanner(ctx, relPos.x, 0, relPos.z);
-  const now = ctx.currentTime;
-  const notes = [523.25, 783.99]; // C5 -> G5
-  notes.forEach((freq, idx) => {
-    const start = now + idx * 0.16;
-    const osc = ctx.createOscillator();
-    const over = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, start);
-    over.type = 'triangle';
-    over.frequency.setValueAtTime(freq * 2, start);
-    const overGain = ctx.createGain();
-    overGain.gain.setValueAtTime(0.14, start);
+  scheduleWidebandLocatingPulses(ctx, panner, gainLevel);
+}
 
-    g.gain.setValueAtTime(0.0001, start);
-    g.gain.exponentialRampToValueAtTime(gainLevel, start + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, start + 0.42);
-
-    osc.connect(g);
-    over.connect(overGain);
-    overGain.connect(g);
-    g.connect(panner);
-
-    osc.start(start);
-    over.start(start);
-    osc.stop(start + 0.45);
-    over.stop(start + 0.45);
-  });
+/**
+ * Loud non-panned wide-band locating bursts (200 Hz to 8 kHz) played directly
+ * from a phone, tablet, or TV physically placed at an open club exit door.
+ */
+export function playExitBeaconBurst(gainLevel = 0.65): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  scheduleWidebandLocatingPulses(ctx, ctx.destination, gainLevel);
 }
 
 /** Wooden tick from a room door passed on the left or right. */
@@ -148,7 +207,7 @@ export function playWallThud(): void {
   osc.stop(now + 0.2);
 }
 
-/** Plays the fire-exit chime on the guest's left or right (as if facing the corridor from their door). */
+/** Plays the wide-band fire-exit locating burst on the guest's left or right. */
 export function playFireExitChime(side: 'left' | 'right'): void {
-  playExitChime(fireChimePos(side), 0.26);
+  playExitChime(fireChimePos(side), 0.3);
 }

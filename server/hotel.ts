@@ -199,7 +199,7 @@ export function registerHotelRoutes(app: Express): void {
     };
     hotels.set(code, h);
     log(h, 'Desk opened');
-    res.status(201).json({ code, key: h.key });
+    res.status(201).json({ kind: 'hotel', code, key: h.key });
   });
 
   app.get('/api/hotel/:code/layout', (req, res) => {
